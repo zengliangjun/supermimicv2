@@ -5,12 +5,12 @@ import time
 from collections import deque
 
 import torch
-import wandb
+from torch.utils.tensorboard import SummaryWriter
 
 
 class Logger:
-  """Episode statistics of the real env, logged as one W&B row and one console
-  block per log call."""
+  """Episode statistics of the real env, logged as one TensorBoard step and one
+  console block per log call."""
 
   def __init__(
     self,
@@ -18,11 +18,14 @@ class Logger:
     num_envs: int,
     max_episode_length: int,
     device: str,
+    log_dir: str | None = None,
   ) -> None:
     self.run_name = run_name
     self.num_envs = num_envs
     self.max_episode_length = max_episode_length
     self.device = device
+
+    self.writer = SummaryWriter(log_dir=log_dir)
 
     self.tot_timesteps = 0
     self.tot_time = 0.0
@@ -177,7 +180,8 @@ class Logger:
       row["Train/mean_reward"] = statistics.mean(self.rewbuffer)
       row["Train/mean_episode_length"] = statistics.mean(self.lenbuffer)
     row |= {k if "/" in k else f"Episode/{k}": v for k, v in extras.items()}
-    wandb.log(row, step=it)
+    for key, value in row.items():
+      self.writer.add_scalar(key, float(value), it)
     print(
       self._build_console_log(
         it,
@@ -194,3 +198,12 @@ class Logger:
       )
     )
     self.ep_extras.clear()
+
+  def set_log_dir(self, log_dir: str | None) -> None:
+    """Redirect future scalars to a new TensorBoard log directory."""
+    self.writer.close()
+    self.writer = SummaryWriter(log_dir=log_dir)
+
+  def close(self) -> None:
+    """Flush and close the TensorBoard writer."""
+    self.writer.close()

@@ -20,6 +20,8 @@ from mjlab.utils.lab_api.math import (
   subtract_frame_transforms,
 )
 
+from supermimic.utils.compile import compile_or_eager
+
 if TYPE_CHECKING:
   from mjlab.envs import ManagerBasedRlEnv
   from mjlab.tasks.tracking.mdp.commands import MotionLoader
@@ -234,7 +236,7 @@ def assemble_anchor_window(
   return rel_pos, rel_ori
 
 
-_compiled_assemble_goal = torch.compile(_assemble_goal)
+_compiled_assemble_goal = compile_or_eager(_assemble_goal, name="assemble_goal")
 
 
 class StateRepresentation(nn.Module, ABC):

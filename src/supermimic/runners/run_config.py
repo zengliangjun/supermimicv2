@@ -1,4 +1,4 @@
-"""Rebuild and validate a runner config from a wandb run's serialized config."""
+"""Rebuild and validate a runner config from a run's serialized config (config.json)."""
 
 from __future__ import annotations
 

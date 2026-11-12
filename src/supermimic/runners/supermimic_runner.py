@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Literal
@@ -10,7 +10,6 @@ from typing import Annotated, Literal
 import torch
 import torch.nn as nn
 import tyro
-import wandb
 from rsl_rl.models import MLPModel
 from tensordict import TensorDict
 
@@ -34,21 +33,25 @@ from supermimic.tasks.task_spec import (
   build_actor_obs_td,
   resolve_task_specs,
 )
+from supermimic.utils.checkpoints import (
+  log_model_artifact,
+  resolve_checkpoint_dir,
+  save_run_config,
+)
+from supermimic.utils.compile import compile_or_eager
 from supermimic.utils.helpers import (
   extract_action_scale_offset,
   unpack_obs_dims,
 )
 from supermimic.utils.logger import Logger
-from supermimic.utils.wandb_artifacts import download_model_dir, log_model_artifact
 
 
 @dataclass
 class BaseRunnerCfg:
   """Shared configuration fields for all runners."""
 
-  wandb_project: str = "supermimic"
   run_name: str | None = None
-  wandb_run_path: str | None = None
+  checkpoint_dir: str | None = None
   headless: bool = True
   buffer_size: int = 1000
   representation: str = "gencoord"  # "gencoord" or "maxcoord"
@@ -198,13 +201,11 @@ def build_actor(
   ).to(device)
 
 
-def load_wandb_checkpoint(wandb_run_path: str, wm: WorldModel, device: str) -> None:
-  """Warm-start ``wm`` from another W&B run's world-model bundle."""
-  print(f"[INFO] Loading World Model from W&B: {wandb_run_path}")
-  run = wandb.Api().run(wandb_run_path)
-  wm.load_bundle(
-    torch.load(download_model_dir(run) / "world_model.pt", map_location=device)
-  )
+def load_checkpoint(checkpoint_dir: str, wm: WorldModel, device: str) -> None:
+  """Warm-start ``wm`` from a local checkpoint directory's world-model bundle."""
+  print(f"[INFO] Loading World Model from local checkpoint: {checkpoint_dir}")
+  ckpt_dir = resolve_checkpoint_dir(checkpoint_dir)
+  wm.load_bundle(torch.load(ckpt_dir / "world_model.pt", map_location=device))
 
 
 class Ratio:
@@ -241,13 +242,11 @@ class BaseRunner[CfgT: BaseRunnerCfg]:
     env,
     cfg: CfgT,
     task_id: str,
-    registry_name: str | None = None,
     device: str = "cuda:0",
   ):
     self.env = env
     self.cfg = cfg
     self.task_id = task_id
-    self.registry_name = registry_name
     self.device = device
 
     self._init_common()
@@ -269,8 +268,8 @@ class BaseRunner[CfgT: BaseRunnerCfg]:
     self._num_goals = wm.num_goals
     self._num_actions = wm.num_actions
 
-    if self.cfg.wandb_run_path is not None:
-      load_wandb_checkpoint(self.cfg.wandb_run_path, wm, self.device)
+    if self.cfg.checkpoint_dir is not None:
+      load_checkpoint(self.cfg.checkpoint_dir, wm, self.device)
 
     self.action_manager = self.env.unwrapped.action_manager
     self.motion_cmd = self.env.unwrapped.command_manager.get_term("motion")
@@ -463,36 +462,18 @@ class BaseRunner[CfgT: BaseRunnerCfg]:
     print(f"[INFO] Logging to {log_dir}")
     return log_dir
 
-  def _init_wandb(self, log_dir: Path, name_suffix: str = "") -> None:
-    """Initialize the W&B run and link the registry artifacts."""
-    wandb_config = {
-      "env_cfg": asdict(self.env.cfg),
-      "runner_cfg": asdict(self.cfg),
-    }
-
-    default_name = f"{self.task_id}{name_suffix}-{log_dir.name}"
-    wandb.init(
-      project=self.cfg.wandb_project,
-      name=self.cfg.run_name or default_name,
-      config=wandb_config,
-    )
-
-    if self.registry_name:
-      api = wandb.Api()
-      for name in self.registry_name.split(","):
-        name = name.strip()
-        if ":" not in name:
-          name = name + ":latest"
-        print(f"[INFO] Linking registry artifact: {name}")
-        artifact = api.artifact(name)
-        wandb.run.use_artifact(artifact)
+  def _init_logging(self, log_dir: Path) -> None:
+    """Persist the run config locally and point the TensorBoard logger here."""
+    save_run_config(log_dir, self.env.cfg, self.cfg)
+    self.logger.set_log_dir(str(log_dir / "tensorboard"))
+    print(f"[INFO] Run name: {self.cfg.run_name or log_dir.name}")
 
   def _cleanup(self) -> None:
-    """Close environment and finish W&B run."""
+    """Close environment and flush the TensorBoard logger."""
     env_close_fn = getattr(self.env, "close", None)
     if env_close_fn:
       env_close_fn()
-    wandb.finish()
+    self.logger.close()
 
 
 class SuperMimicRunner(BaseRunner[SuperMimicRunnerCfg]):
@@ -535,8 +516,8 @@ class SuperMimicRunner(BaseRunner[SuperMimicRunnerCfg]):
       device=self.device,
     )
     if torch.cuda.is_available():
-      self.wm_env.step = torch.compile(self.wm_env.step)
-      self.wm_env.reset = torch.compile(self.wm_env.reset)
+      self.wm_env.step = compile_or_eager(self.wm_env.step, name="wm_env.step")
+      self.wm_env.reset = compile_or_eager(self.wm_env.reset, name="wm_env.reset")
 
     self._configure_reset_sampling()
 
@@ -653,7 +634,7 @@ class SuperMimicRunner(BaseRunner[SuperMimicRunnerCfg]):
 
   def run(self) -> None:
     log_dir = self._create_log_dir()
-    self._init_wandb(log_dir)
+    self._init_logging(log_dir)
 
     self.env.reset()
     self._seed_sim_history()
@@ -722,7 +703,6 @@ class SuperMimicRunner(BaseRunner[SuperMimicRunnerCfg]):
         num_collected_steps = 0
 
       if step % self.cfg.save_interval == 0:
-        assert wandb.run is not None  # _init_wandb ran before the loop
         # The previous version must be logged before its files are overwritten.
         if upload is not None:
           upload.result()
@@ -745,10 +725,10 @@ class SuperMimicRunner(BaseRunner[SuperMimicRunnerCfg]):
             actor=self.policy_learner.actor,
             env=self.env.unwrapped,
             path=str(log_dir),
-            run_name=wandb.run.name,
+            run_name=self.cfg.run_name or log_dir.name,
             term_widths=self._representation.proprio_term_widths(self._num_actions),
           )
-        upload = uploader.submit(log_model_artifact, checkpoint_files)
+        upload = uploader.submit(log_model_artifact, checkpoint_files, str(log_dir))
 
     uploader.shutdown()
     self._cleanup()

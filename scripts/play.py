@@ -1,9 +1,15 @@
 """Play a SuperMimic multi-encoder actor against the sim."""
 
 from __future__ import annotations
+import os
+import sys
+import os.path as osp
+ROOT_DIR = osp.dirname(osp.dirname(osp.abspath(__file__)))
+SOURCE_DIR = osp.join(ROOT_DIR, "src")
+sys.path.insert(0, SOURCE_DIR)
+os.chdir(ROOT_DIR)
 
 import glob
-import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -14,26 +20,23 @@ import tyro
 from mjlab.envs import ManagerBasedRlEnv
 from mjlab.rl import RslRlVecEnvWrapper
 from mjlab.tasks.registry import list_tasks, load_env_cfg
-from mjlab.tasks.tracking.mdp import MotionCommandCfg
-from mjlab.utils.torch import configure_torch_backends
+from mjlabext.tasks.tracking.mdp import commands
+from supermimic.utils.torch_compat import configure_torch_backends_compat
 
 import supermimic.tasks  # noqa: F401
 from supermimic.runners.run_config import check_representation_matches, load_runner_cfg
 from supermimic.runners.supermimic_runner import build_actor, build_world_model
-from supermimic.scripts.viewers import (
+from mjlabext.viewer.viewers import (
   SuperMimicNativeViewer,
   SuperMimicViserViewer,
   create_wm_vis_model,
 )
-from supermimic.utils.wandb_artifacts import (
-  download_artifact_cached,
-  download_model_dir,
-)
+from supermimic.utils.checkpoints import load_run_config, resolve_checkpoint_dir
 
 
 @dataclass
 class PlayConfig:
-  wandb_path: str
+  checkpoint_dir: str
   motion_file: str | None = None
   initial_task: Literal["motion", "velocity"] = "motion"
   """Task selected when the viewer opens. Switch live via the GUI dropdown."""
@@ -43,7 +46,7 @@ class PlayConfig:
 
 
 def play(task_id: str, cfg: PlayConfig) -> None:
-  configure_torch_backends()
+  configure_torch_backends_compat()
   device = cfg.device or ("cuda:0" if torch.cuda.is_available() else "cpu")
 
   print(f"[INFO] Loading environment: {task_id}")
@@ -51,16 +54,20 @@ def play(task_id: str, cfg: PlayConfig) -> None:
   env_cfg.scene.num_envs = 1
   env_cfg.observations["actor"].enable_corruption = True
 
-  import wandb
-
-  print(f"[INFO] Connecting to WandB run: {cfg.wandb_path}")
-  run = wandb.Api().run(cfg.wandb_path)
-  runner_cfg = load_runner_cfg(run.config)
+  print(f"[INFO] Loading checkpoint from: {cfg.checkpoint_dir}")
+  ckpt_dir = resolve_checkpoint_dir(cfg.checkpoint_dir)
+  run_config = load_run_config(ckpt_dir)
+  runner_cfg = load_runner_cfg(run_config)
   check_representation_matches(task_id, runner_cfg.representation)
 
-  motion_artifacts = [a for a in run.used_artifacts() if a.type == "motions"]
+  saved_motion = (
+    run_config.get("env_cfg", {})
+    .get("commands", {})
+    .get("motion", {})
+    .get("motion_file")
+  )
   command_term = env_cfg.commands["motion"]
-  assert isinstance(command_term, MotionCommandCfg)
+  assert isinstance(command_term, commands.MotionCommandCfg)
   motion_names: list[str] = []
   if cfg.motion_file is not None:
     expanded = os.path.expanduser(cfg.motion_file)
@@ -73,16 +80,14 @@ def play(task_id: str, cfg: PlayConfig) -> None:
     command_term.motion_file = files
     motion_names = [Path(f).stem for f in files]
     print(f"[INFO] Using {len(files)} local motion(s)")
-  elif motion_artifacts:
-    motion_files = []
-    for artifact in motion_artifacts:
-      print(f"[INFO] Found linked motion artifact: {artifact.name}")
-      motion_files.append(str(download_artifact_cached(artifact) / "motion.npz"))
+  elif saved_motion:
+    motion_files = saved_motion if isinstance(saved_motion, list) else [saved_motion]
+    motion_files = [os.path.expanduser(f) for f in motion_files]
     command_term.motion_file = (
       motion_files if len(motion_files) > 1 else motion_files[0]
     )
-    motion_names = [a.name.split(":")[0] for a in motion_artifacts]
-    print(f"[INFO] Loaded {len(motion_files)} motion(s)")
+    motion_names = [Path(f).stem for f in motion_files]
+    print(f"[INFO] Loaded {len(motion_files)} motion(s) from saved config")
 
   env = RslRlVecEnvWrapper(ManagerBasedRlEnv(cfg=env_cfg, device=device))
 
@@ -90,7 +95,7 @@ def play(task_id: str, cfg: PlayConfig) -> None:
   representation = wm.representation
   dynamics = wm.dynamics
 
-  model_dir = download_model_dir(run)
+  model_dir = ckpt_dir
   wm.load_bundle(torch.load(model_dir / "world_model.pt", map_location=device))
   dynamics.eval()
 

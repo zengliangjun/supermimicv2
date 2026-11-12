@@ -15,6 +15,7 @@ from supermimic.learners.learner_utils import (
   build_optimizers,
   graph_state,
 )
+from supermimic.utils.compile import compile_or_eager
 
 
 @dataclass
@@ -76,7 +77,9 @@ class BpttPolicyLearner:
       [self.actor], self.cfg.lr, betas=(0.9, self.cfg.beta2), device=device
     )
     self._rollout_actor = (
-      torch.compile(self.actor) if torch.device(device).type == "cuda" else self.actor
+      compile_or_eager(self.actor, name="policy_actor")
+      if torch.device(device).type == "cuda"
+      else self.actor
     )
     self._captured_update = CapturedUpdate(self._update_from, self._graph_state)
 

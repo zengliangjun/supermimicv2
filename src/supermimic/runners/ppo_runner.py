@@ -10,7 +10,7 @@ from tensordict import TensorDict
 
 from supermimic.representations import extract_actor_goal
 from supermimic.runners.supermimic_runner import BaseRunner, BaseRunnerCfg
-from supermimic.utils.wandb_artifacts import log_model_artifact
+from supermimic.utils.checkpoints import log_model_artifact
 
 
 @dataclass
@@ -179,7 +179,7 @@ class PpoRunner(BaseRunner[PpoRunnerCfg]):
 
   def run(self) -> None:
     log_dir = self._create_log_dir("ppo")
-    self._init_wandb(log_dir, name_suffix="-ppo")
+    self._init_logging(log_dir)
     self._seed_sim_history()
 
     print(f"[INFO] Starting MBPO training loop for {self.cfg.max_iterations} iters...")
@@ -228,6 +228,6 @@ class PpoRunner(BaseRunner[PpoRunnerCfg]):
           },
           actor_path,
         )
-        log_model_artifact([world_model_path, actor_path])
+        log_model_artifact([world_model_path, actor_path], str(log_dir))
 
     self._cleanup()

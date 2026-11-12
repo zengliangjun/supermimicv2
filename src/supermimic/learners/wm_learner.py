@@ -15,6 +15,7 @@ from supermimic.learners.learner_utils import (
   build_optimizers,
   graph_state,
 )
+from supermimic.utils.compile import compile_or_eager
 
 if TYPE_CHECKING:
   from supermimic.models import Dynamics
@@ -67,9 +68,13 @@ class WorldModelLearner:
       for name, attr in representation.LOSS_WEIGHT_CONFIG.items()
     }
 
-    self._compiled_rollout = torch.compile(self._rollout)
-    self._compiled_compute_losses = torch.compile(self._compute_losses)
-    self._compiled_represent = torch.compile(self.representation.represent)
+    self._compiled_rollout = compile_or_eager(self._rollout, name="wm_rollout")
+    self._compiled_compute_losses = compile_or_eager(
+      self._compute_losses, name="wm_compute_losses"
+    )
+    self._compiled_represent = compile_or_eager(
+      self.representation.represent, name="wm_represent"
+    )
     self._captured_update = CapturedUpdate(
       self._update_from,
       lambda: graph_state([dynamics, representation], self.optimizers),

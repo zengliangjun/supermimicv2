@@ -11,7 +11,8 @@ import copy
 import mujoco
 import numpy as np
 import torch
-from mjlab.viewer import NativeMujocoViewer, ViserPlayViewer
+from mjlabext.viewer.native.viewer import NativeMujocoViewer
+from mjlabext.viewer.viser.viewer import ViserPlayViewer
 
 from supermimic.models import Dynamics
 from supermimic.representations import (

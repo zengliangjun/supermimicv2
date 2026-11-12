@@ -25,7 +25,12 @@ class Logger:
     self.max_episode_length = max_episode_length
     self.device = device
 
-    self.writer = SummaryWriter(log_dir=log_dir)
+    # Defer writer creation until a log_dir is chosen (set_log_dir) or the
+    # first log() call, so an empty default ``runs/`` dir is never created.
+    self._log_dir = log_dir
+    self.writer: SummaryWriter | None = (
+      SummaryWriter(log_dir=log_dir) if log_dir is not None else None
+    )
 
     self.tot_timesteps = 0
     self.tot_time = 0.0
@@ -180,6 +185,8 @@ class Logger:
       row["Train/mean_reward"] = statistics.mean(self.rewbuffer)
       row["Train/mean_episode_length"] = statistics.mean(self.lenbuffer)
     row |= {k if "/" in k else f"Episode/{k}": v for k, v in extras.items()}
+    if self.writer is None:
+      self.writer = SummaryWriter(log_dir=self._log_dir)
     for key, value in row.items():
       self.writer.add_scalar(key, float(value), it)
     print(
@@ -201,9 +208,12 @@ class Logger:
 
   def set_log_dir(self, log_dir: str | None) -> None:
     """Redirect future scalars to a new TensorBoard log directory."""
-    self.writer.close()
+    if self.writer is not None:
+      self.writer.close()
+    self._log_dir = log_dir
     self.writer = SummaryWriter(log_dir=log_dir)
 
   def close(self) -> None:
     """Flush and close the TensorBoard writer."""
-    self.writer.close()
+    if self.writer is not None:
+      self.writer.close()

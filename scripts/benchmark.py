@@ -1,32 +1,35 @@
 """Script to benchmark Speed of Simulation and World Model."""
 
 from __future__ import annotations
+import os
+import sys
+import os.path as osp
+ROOT_DIR = osp.dirname(osp.dirname(osp.abspath(__file__)))
+SOURCE_DIR = osp.join(ROOT_DIR, "src")
+sys.path.insert(0, SOURCE_DIR)
+os.chdir(ROOT_DIR)
 
 import time
 from dataclasses import dataclass, field
 
 import torch
 import tyro
-import wandb
 from mjlab.envs import ManagerBasedRlEnv
 from mjlab.rl import RslRlVecEnvWrapper
 from mjlab.tasks.registry import load_env_cfg
-from mjlab.utils.torch import configure_torch_backends
+from supermimic.utils.torch_compat import configure_torch_backends_compat
 
 import supermimic.tasks  # noqa: F401
 from supermimic.representations import extract_actor_goal
 from supermimic.runners.run_config import check_representation_matches, load_runner_cfg
 from supermimic.runners.supermimic_runner import build_actor, build_world_model
 from supermimic.tasks.task_spec import build_actor_obs_td
-from supermimic.utils.wandb_artifacts import (
-  download_artifact_cached,
-  download_model_dir,
-)
+from supermimic.utils.checkpoints import load_run_config, resolve_checkpoint_dir
 
 
 @dataclass
 class BenchmarkConfig:
-  wandb_path: str
+  checkpoint_dir: str
   task_id: str = "SuperMimic-GenCoord-G1"
   device: str | None = None
 
@@ -40,16 +43,17 @@ class BenchmarkConfig:
 
 
 def benchmark(cfg: BenchmarkConfig) -> None:
-  configure_torch_backends()
+  configure_torch_backends_compat()
   device = cfg.device or ("cuda:0" if torch.cuda.is_available() else "cpu")
   print(f"Using device: {device}")
 
-  print(f"[INFO] Connecting to WandB run: {cfg.wandb_path}")
-  run = wandb.Api().run(cfg.wandb_path)
-  runner_cfg = load_runner_cfg(run.config)
+  print(f"[INFO] Loading checkpoint from: {cfg.checkpoint_dir}")
+  ckpt_dir = resolve_checkpoint_dir(cfg.checkpoint_dir)
+  run_config = load_run_config(ckpt_dir)
+  runner_cfg = load_runner_cfg(run_config)
   check_representation_matches(cfg.task_id, runner_cfg.representation)
 
-  model_dir = download_model_dir(run)
+  model_dir = ckpt_dir
   bundle = torch.load(model_dir / "world_model.pt", map_location=device)
   policy_state_dict = (
     torch.load(model_dir / "actor.pt", map_location=device) if cfg.use_policy else None
@@ -57,11 +61,18 @@ def benchmark(cfg: BenchmarkConfig) -> None:
 
   results = []
 
-  # Resolve the run's linked motion clip once; reused for every num_envs.
+  # Resolve the motion clip once from the saved config; reused for every num_envs.
   motion_file_path = None
-  motion_artifact = next((a for a in run.used_artifacts() if a.type == "motions"), None)
-  if motion_artifact:
-    motion_file_path = str(download_artifact_cached(motion_artifact) / "motion.npz")
+  saved_motion = (
+    run_config.get("env_cfg", {})
+    .get("commands", {})
+    .get("motion", {})
+    .get("motion_file")
+  )
+  if saved_motion:
+    motion_file_path = (
+      saved_motion[0] if isinstance(saved_motion, list) else saved_motion
+    )
 
   for n_envs in cfg.num_envs_list:
     print(f"\n{'=' * 40}")

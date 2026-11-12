@@ -31,15 +31,15 @@ Available task IDs:
 Train a world model and policy:
 
 ```bash
-CUDA_VISIBLE_DEVICES=<GPU_ID> uv run src/supermimic/scripts/train.py \
+CUDA_VISIBLE_DEVICES=<GPU_ID> uv run scripts/train.py \
   <TASK_ID> --runner.run_name <description>
 ```
 
-Play back a trained model:
+Play back a trained model (pass the training run's log directory, which holds `config.json` + checkpoints):
 
 ```bash
-uv run src/supermimic/scripts/play.py \
-  <TASK_ID> --wandb-path <RUN_PATH>
+uv run scripts/play.py \
+  <TASK_ID> --checkpoint-dir <LOG_DIR>
 ```
 
 ## Acknowledgements

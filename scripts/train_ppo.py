@@ -1,22 +1,25 @@
 """Script to test PPORunner."""
 
 from __future__ import annotations
-
 import os
+import sys
+import os.path as osp
+ROOT_DIR = osp.dirname(osp.dirname(osp.abspath(__file__)))
+SOURCE_DIR = osp.join(ROOT_DIR, "src")
+sys.path.insert(0, SOURCE_DIR)
+os.chdir(ROOT_DIR)
+
+
+from mjlabext.tasks.tracking.train_utils import create_env, setup_device
+
 from dataclasses import dataclass
 
-import mjlab.tasks  # noqa: F401
 import tyro
 from mjlab.envs import ManagerBasedRlEnvCfg
 from mjlab.tasks.registry import list_tasks, load_env_cfg
 
 import supermimic.tasks  # noqa: F401
 from supermimic.runners.ppo_runner import PpoRunner, PpoRunnerCfg
-from supermimic.scripts.train_utils import (
-  create_env,
-  download_registry_motions,
-  setup_device,
-)
 
 
 @dataclass
@@ -27,7 +30,6 @@ class TrainConfig:
   # Experiment & Environment
   num_envs: int = 1024
   device: str | None = None
-  registry_name: str | None = "supermimic/wandb-registry-motions/lafan_run1_subject5"
   motion_file: str | None = None
 
   @staticmethod
@@ -64,12 +66,7 @@ def main() -> None:
       ]
     else:
       args.env.commands["motion"].motion_file = os.path.expanduser(args.motion_file)
-    args.registry_name = None
     print(f"[INFO] Using local motion file: {args.motion_file}")
-  else:
-    motion_file = download_registry_motions(args.registry_name)
-    if motion_file is not None:
-      args.env.commands["motion"].motion_file = motion_file
 
   if "MaxCoord" in chosen_task and args.runner.representation == "gencoord":
     args.runner.representation = "maxcoord"
@@ -82,7 +79,6 @@ def main() -> None:
     env=env,
     cfg=args.runner,
     task_id=chosen_task,
-    registry_name=args.registry_name,
     device=device,
   )
 

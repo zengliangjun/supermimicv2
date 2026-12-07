@@ -1,4 +1,4 @@
-"""Environment configurations for SuperMimic representations."""
+"""Robot-agnostic observation terms and groups for SuperMimic tracking tasks."""
 
 from __future__ import annotations
 
@@ -9,8 +9,8 @@ import torch
 from mjlab.envs import ManagerBasedRlEnv, ManagerBasedRlEnvCfg
 from mjlab.managers import ObservationGroupCfg, ObservationTermCfg
 from mjlab.managers.scene_entity_config import SceneEntityCfg
+from mjlab.tasks.tracking import mdp as tracking_mdp
 from mjlab.utils.noise import UniformNoiseCfg as Unoise
-from mjlabext.tasks.tracking.config.g1.env_cfgs import unitree_g1_flat_tracking_env_cfg
 from mjlabext.tasks.tracking.mdp.commands import MotionCommand
 
 from supermimic.representations import (
@@ -142,6 +142,40 @@ def _sensor_actor_group() -> ObservationGroupCfg:
   )
 
 
+def _critic_group() -> ObservationGroupCfg:
+  """Privileged critic: full motion-tracking state, no noise."""
+  return ObservationGroupCfg(
+    terms={
+      "command": ObservationTermCfg(
+        func=mdp.generated_commands, params={"command_name": "motion"}
+      ),
+      "motion_anchor_pos_b": ObservationTermCfg(
+        func=tracking_mdp.motion_anchor_pos_b, params={"command_name": "motion"}
+      ),
+      "motion_anchor_ori_b": ObservationTermCfg(
+        func=tracking_mdp.motion_anchor_ori_b, params={"command_name": "motion"}
+      ),
+      "body_pos": ObservationTermCfg(
+        func=tracking_mdp.robot_body_pos_b, params={"command_name": "motion"}
+      ),
+      "body_ori": ObservationTermCfg(
+        func=tracking_mdp.robot_body_ori_b, params={"command_name": "motion"}
+      ),
+      "base_lin_vel": ObservationTermCfg(
+        func=mdp.builtin_sensor, params={"sensor_name": "robot/imu_lin_vel"}
+      ),
+      "base_ang_vel": ObservationTermCfg(
+        func=mdp.builtin_sensor, params={"sensor_name": "robot/imu_ang_vel"}
+      ),
+      "joint_pos": ObservationTermCfg(func=mdp.joint_pos_rel),
+      "joint_vel": ObservationTermCfg(func=mdp.joint_vel_rel),
+      "actions": ObservationTermCfg(func=mdp.last_action),
+    },
+    concatenate_terms=True,
+    enable_corruption=False,
+  )
+
+
 def _goal_obs_group() -> ObservationGroupCfg:
   """Goal group, layout ``[command, rel_pos, rel_ori]`` matching wm_goal.
 
@@ -159,16 +193,9 @@ def _goal_obs_group() -> ObservationGroupCfg:
   )
 
 
-def gencoord_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
-  """Create generalized-coordinate world model environment configuration based on G1 tracking."""
-  cfg = unitree_g1_flat_tracking_env_cfg(play=play)
-
-  cfg.commands["motion"].anchor_body_name = "pelvis"
-
-  cfg.observations["actor"] = _sensor_actor_group()
-
-  # Add full state observation group
-  cfg.observations["full_state"] = ObservationGroupCfg(
+def _gencoord_full_state_group() -> ObservationGroupCfg:
+  """Generalized-coordinate full state: root + joint pose and velocity."""
+  return ObservationGroupCfg(
     terms={
       "root_pos": ObservationTermCfg(func=root_pos),
       "root_ori": ObservationTermCfg(func=root_ori),
@@ -181,36 +208,14 @@ def gencoord_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     enable_corruption=False,
   )
 
-  # Add goal observation group
-  cfg.observations["goal"] = _goal_obs_group()
 
-  cfg.events = {
-    name: term
-    for name, term in cfg.events.items()
-    if name in {"foot_friction", "base_com", "encoder_bias"}
-  }
+def _maxcoord_full_state_group() -> ObservationGroupCfg:
+  """Maximal-coordinate full state: per-body pose and velocity.
 
-  cfg.rewards.pop("self_collisions", None)
-  cfg.rewards["joint_limit"].weight = -2.0
-  # cfg.rewards.pop("motion_global_root_pos", None)
-  # cfg.rewards.pop("motion_global_root_ori", None)
-
-  cfg.terminations.pop("ee_body_pos", None)
-
-  return cfg
-
-
-def maxcoord_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
-  """Create maximal-coordinate world model environment configuration.
-
-  Extends the base gencoord_env_cfg by replacing the full_state and goal
-  observation groups with per-body maximal coordinate versions.
+  Layout: ``[body_pos(B*3), body_quat(B*4), body_lin_vel(B*3),
+  body_ang_vel(B*3)]``.
   """
-  cfg = gencoord_env_cfg(play=play)
-
-  # Override full state: per-body maximal coordinates
-  # Layout: [body_pos(B*3), body_quat(B*4), body_lin_vel(B*3), body_ang_vel(B*3)]
-  cfg.observations["full_state"] = ObservationGroupCfg(
+  return ObservationGroupCfg(
     terms={
       "body_pos_w": ObservationTermCfg(
         func=body_pos_w,
@@ -233,6 +238,20 @@ def maxcoord_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     enable_corruption=False,
   )
 
-  cfg.observations["goal"] = _goal_obs_group()
 
+def make_observations(
+  cfg: ManagerBasedRlEnvCfg, *, maxcoord: bool = False
+) -> ManagerBasedRlEnvCfg:
+  """Build the SuperMimic observation groups on ``cfg``.
+
+  Sets the ``actor`` (sensor proprio), ``critic`` (privileged tracking state),
+  ``full_state``, and ``goal`` groups. ``maxcoord`` switches ``full_state``
+  between the generalized- and maximal-coordinate layouts.
+  """
+  cfg.observations["actor"] = _sensor_actor_group()
+  cfg.observations["critic"] = _critic_group()
+  cfg.observations["full_state"] = (
+    _maxcoord_full_state_group() if maxcoord else _gencoord_full_state_group()
+  )
+  cfg.observations["goal"] = _goal_obs_group()
   return cfg

@@ -23,6 +23,7 @@ import torch
 from tensordict import TensorDict
 
 from supermimic.replay_buffer import ReplayBuffer
+from supermimic.rewards import RewardFn, motion_tracking_reward
 
 if TYPE_CHECKING:
   from supermimic.models import Dynamics
@@ -46,6 +47,7 @@ class WorldModelEnv(ABC):
     replay_buffer: ReplayBuffer,
     history_length: int,
     termination_softness: float,
+    reward_fn: RewardFn | None = None,
     device: str = "cpu",
   ) -> None:
     self.device = device
@@ -54,6 +56,7 @@ class WorldModelEnv(ABC):
     self.num_envs = batch_size
     self.replay_buffer = replay_buffer
     self.history_length = history_length
+    self._reward_fn: RewardFn = reward_fn or motion_tracking_reward
 
     # Analytic per-step reward ceiling: positive tracking-reward weights, dt-scaled.
     self.max_step_reward = env.unwrapped.step_dt * sum(
@@ -184,9 +187,10 @@ class WorldModelEnv(ABC):
       self._ref_body_state
     )
     term_prob = self._compute_term_prob(next_aux_state, ref_body_pos_w, ref_body_quat_w)
-    reward = self.representation.compute_wm_reward_from_reference(
-      next_rep_state,
+    reward = self._reward_fn(
+      self,
       next_aux_state,
+      next_rep_state,
       next_joint_state,
       action,
       last_action,

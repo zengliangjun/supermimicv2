@@ -19,8 +19,9 @@ from mjlab.tasks.registry import list_tasks, load_env_cfg
 
 
 from mjlabext.tasks.tracking.train_utils import create_env, setup_device
-import supermimic.tasks  # noqa: F401
+import mjlabext.tasks.tracking.config.g1  # noqa: F401
 from supermimic.runners.supermimic_runner import SuperMimicRunner, SuperMimicRunnerCfg
+from supermimic.task_repr import get_task_representation
 
 
 @dataclass
@@ -71,10 +72,14 @@ def main() -> None:
       args.env.commands["motion"].motion_file = os.path.expanduser(args.motion_file)
     print(f"[INFO] Using local motion file: {args.motion_file}")
 
-  # Auto-detect representation from task_id if not explicitly set
-  if "MaxCoord" in chosen_task and args.runner.representation == "gencoord":
-    args.runner.representation = "maxcoord"
-    print("[INFO] Auto-detected maxcoord representation from task_id")
+  # Representation is declared by the task at registration, not guessed from id.
+  declared_repr = get_task_representation(chosen_task)
+  if declared_repr is not None and args.runner.representation != declared_repr:
+    print(
+      f"[INFO] Using task-declared representation '{declared_repr}' "
+      f"(was '{args.runner.representation}')"
+    )
+    args.runner.representation = declared_repr
 
   args.env.commands["motion"].sampling_mode = (
     "external" if args.runner.sampling_mode == "return" else args.runner.sampling_mode

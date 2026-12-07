@@ -14,12 +14,12 @@ import mjlab
 from mjlab.entity import Entity
 from mjlab.scene import Scene
 from mjlab.sim.sim import Simulation, SimulationCfg
+from mjlab.tasks.tracking.config.g1.env_cfgs import unitree_g1_flat_tracking_env_cfg
 
 from mjlab.viewer.offscreen_renderer import OffscreenRenderer
 from mjlab.viewer.viewer_config import ViewerConfig
 
 from mjlabext.csv2npz.loader import MotionLoader
-from mjlabext.tasks.tracking.config.g1.env_cfgs import unitree_g1_flat_tracking_env_cfg
 
 # Joints of the input motion's joint columns, in column order.
 JOINT_NAMES = (

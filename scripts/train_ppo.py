@@ -18,8 +18,9 @@ import tyro
 from mjlab.envs import ManagerBasedRlEnvCfg
 from mjlab.tasks.registry import list_tasks, load_env_cfg
 
-import supermimic.tasks  # noqa: F401
+import mjlabext.tasks.tracking.config.g1  # noqa: F401
 from supermimic.runners.ppo_runner import PpoRunner, PpoRunnerCfg
+from supermimic.task_repr import get_task_representation
 
 
 @dataclass
@@ -68,9 +69,14 @@ def main() -> None:
       args.env.commands["motion"].motion_file = os.path.expanduser(args.motion_file)
     print(f"[INFO] Using local motion file: {args.motion_file}")
 
-  if "MaxCoord" in chosen_task and args.runner.representation == "gencoord":
-    args.runner.representation = "maxcoord"
-    print("[INFO] Auto-detected maxcoord representation from task_id")
+  # Representation is declared by the task at registration, not guessed from id.
+  declared_repr = get_task_representation(chosen_task)
+  if declared_repr is not None and args.runner.representation != declared_repr:
+    print(
+      f"[INFO] Using task-declared representation '{declared_repr}' "
+      f"(was '{args.runner.representation}')"
+    )
+    args.runner.representation = declared_repr
 
   env = create_env(args.env, args.num_envs, device)
 

@@ -21,7 +21,7 @@ from supermimic.representations import (
   extract_actor_goal,
 )
 from supermimic.sim_context import SimContext
-from supermimic.tasks.task_spec import (
+from tasks.task_spec import (
   ContinuousGoalSpec,
   DiscreteGoalSpec,
   TaskSpec,

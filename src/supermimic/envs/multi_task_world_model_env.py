@@ -8,22 +8,24 @@ import torch
 from tensordict import TensorDict
 
 from supermimic.envs.world_model_env import WorldModelEnv
-from supermimic.tasks.task_spec import build_actor_obs_td
+from tasks.task_spec import build_actor_obs_td
 
 if TYPE_CHECKING:
   from supermimic.models import Dynamics
   from supermimic.replay_buffer import ReplayBuffer
   from supermimic.representations import StateRepresentation
-  from supermimic.tasks.task_spec import TaskSpec
+  from supermimic.rewards import RewardFn
+  from tasks.task_spec import TaskSpec
 
 
 class MultiTaskWorldModelEnv(WorldModelEnv):
   """WM env for motion tracking with per-slot goal modalities.
 
-  Reward is motion-tracking for every slot; tasks differ only in what
-  ``goal_<name>`` key the actor's encoder consumes. ``get_observations``
-  emits all per-task goal keys full-batch and the actor slices its own
-  slot range. The obs-history ring (history_length > 1) lives in the base.
+  Reward defaults to motion-tracking but is injectable (``reward_fn``); tasks
+  differ only in what ``goal_<name>`` key the actor's encoder consumes.
+  ``get_observations`` emits all per-task goal keys full-batch and the actor
+  slices its own slot range. The obs-history ring (history_length > 1) lives in
+  the base.
   """
 
   def __init__(
@@ -36,6 +38,7 @@ class MultiTaskWorldModelEnv(WorldModelEnv):
     task_specs: list[TaskSpec],
     history_length: int,
     termination_softness: float,
+    reward_fn: RewardFn | None = None,
     device: str = "cpu",
   ) -> None:
     self.task_specs = task_specs
@@ -48,6 +51,7 @@ class MultiTaskWorldModelEnv(WorldModelEnv):
       replay_buffer=replay_buffer,
       history_length=history_length,
       termination_softness=termination_softness,
+      reward_fn=reward_fn,
       device=device,
     )
 

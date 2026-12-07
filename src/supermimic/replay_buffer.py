@@ -22,22 +22,35 @@ class ReplayBuffer:
     buffer_size: int,
     num_envs: int,
     device: str = "cpu",
+    *,
+    storage_device: str | None = None,
   ):
+    """Create the buffer.
+
+    ``device`` is where sampled windows are returned (the compute device).
+    ``storage_device`` is where the buffer is allocated; pass ``"cpu"`` to keep
+    the whole buffer off the GPU and copy only sampled windows on demand. It
+    defaults to ``device`` (previous behaviour).
+    """
     if not {"terminated", "truncated"} <= schema.keys():
       raise ValueError("schema needs 'terminated' and 'truncated'")
     self.num_transitions = 0
     self.buffer_size = buffer_size
     self.num_envs = num_envs
     self.device = device
+    self.storage_device = storage_device or device
     self._step = 0
     self._storage = TensorDict(
       {
         name: torch.zeros(
-          spec.shape(num_envs, buffer_size), dtype=spec.dtype, device=device
+          spec.shape(num_envs, buffer_size),
+          dtype=spec.dtype,
+          device=self.storage_device,
         )
         for name, spec in schema.items()
       },
       batch_size=[num_envs, buffer_size],
+      device=self.storage_device,
     )
 
   def insert(self, td: TensorDict) -> None:
@@ -47,7 +60,7 @@ class ReplayBuffer:
       )
     if set(td.keys()) != set(self._storage.keys()):
       raise ValueError("schema mismatch")
-    self._storage[:, self._step] = td
+    self._storage[:, self._step] = td.to(self.storage_device)
     self._step = (self._step + 1) % self.buffer_size
     self.num_transitions = min(self.buffer_size, self.num_transitions + 1)
 
@@ -68,7 +81,7 @@ class ReplayBuffer:
     oldest real frame once and share that realization across them.
     """
     L, B, E, T = sequence_length, batch_size, self.num_envs, self.buffer_size
-    dev, n = self.device, self.num_transitions
+    dev, n = self.storage_device, self.num_transitions
     if L > T:
       raise ValueError(f"sequence_length {L} exceeds buffer_size {T}")
     if n < 1:
@@ -91,11 +104,14 @@ class ReplayBuffer:
       dim=-1, keepdim=True
     )
     slot = (base + torch.where(reachable, ages, first_age)) % T
-    return self._storage[env_idx[:, None], slot], ~reachable
+    return (
+      self._storage[env_idx[:, None], slot].to(self.device),
+      (~reachable).to(self.device),
+    )
 
   def sample(self, sequence_length: int, batch_size: int) -> TensorDict:
     L, B, E, T = sequence_length, batch_size, self.num_envs, self.buffer_size
-    dev, n = self.device, self.num_transitions
+    dev, n = self.storage_device, self.num_transitions
     if L > T:
       raise ValueError(f"sequence_length {L} exceeds buffer_size {T}")
     # Index by age (0 = oldest filled, n-1 = newest); slot = (base + age) % T.
@@ -118,4 +134,4 @@ class ReplayBuffer:
     u = (torch.rand(B, device=dev) * total[env_idx].float()).long()
     age_start = torch.searchsorted(csum[env_idx], u[:, None], right=True).squeeze(-1)
     storage_idx = (base + age_start[:, None] + torch.arange(L, device=dev)) % T
-    return self._storage[env_idx[:, None], storage_idx]
+    return self._storage[env_idx[:, None], storage_idx].to(self.device)

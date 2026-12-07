@@ -9,7 +9,7 @@ from tensordict import TensorDict
 
 if TYPE_CHECKING:
   from supermimic.representations import StateRepresentation
-  from supermimic.tasks.task_spec import TaskSpec
+  from tasks.task_spec import TaskSpec
 
 
 class _CudaGraphNormalization(EmpiricalNormalization):

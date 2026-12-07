@@ -28,11 +28,6 @@ from supermimic.representations import StateRepresentation, create_representatio
 from supermimic.runners.exporter import export_actor_as_onnx
 from supermimic.runners.reset_sampling import ReturnSampler, ReturnSamplerCfg
 from supermimic.sim_context import SimContext
-from supermimic.tasks.task_spec import (
-  TasksCfg,
-  build_actor_obs_td,
-  resolve_task_specs,
-)
 from supermimic.utils.checkpoints import (
   log_model_artifact,
   resolve_checkpoint_dir,
@@ -44,6 +39,11 @@ from supermimic.utils.helpers import (
   unpack_obs_dims,
 )
 from supermimic.utils.logger import Logger
+from tasks.task_spec import (
+  TasksCfg,
+  build_actor_obs_td,
+  resolve_task_specs,
+)
 
 
 @dataclass
@@ -280,6 +280,9 @@ class BaseRunner[CfgT: BaseRunnerCfg]:
       buffer_size=self.cfg.buffer_size,
       num_envs=self.env.num_envs,
       device=self.device,
+      # Keep the buffer on CPU to save GPU memory; sampled windows move to
+      # ``device`` on demand.
+      storage_device="cpu",
     )
     self.world_model_learner = WorldModelLearner(
       self._dynamics, self._representation, self.cfg.wm, device=self.device

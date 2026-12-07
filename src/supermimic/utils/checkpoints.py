@@ -88,7 +88,12 @@ def save_run_config(log_dir: str | Path, env_cfg: Any, runner_cfg: Any) -> None:
   try:
     log_dir = Path(log_dir)
     log_dir.mkdir(parents=True, exist_ok=True)
-    payload = {"env_cfg": asdict(env_cfg), "runner_cfg": asdict(runner_cfg)}
+    payload = {
+      "env_cfg": asdict(env_cfg),
+      "runner_cfg": asdict(runner_cfg),
+      # Explicit, top-level copy so validation reads config, not a task-id guess.
+      "representation": getattr(runner_cfg, "representation", None),
+    }
     (log_dir / _CONFIG_FILENAME).write_text(
       json.dumps(payload, indent=2, default=_json_default)
     )

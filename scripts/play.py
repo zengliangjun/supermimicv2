@@ -23,7 +23,7 @@ from mjlab.tasks.registry import list_tasks, load_env_cfg
 from mjlabext.tasks.tracking.mdp import commands
 from supermimic.utils.torch_compat import configure_torch_backends_compat
 
-import supermimic.tasks  # noqa: F401
+import mjlabext.tasks.tracking.config.g1  # noqa: F401
 from supermimic.runners.run_config import check_representation_matches, load_runner_cfg
 from supermimic.runners.supermimic_runner import build_actor, build_world_model
 from mjlabext.viewer.viewers import (
@@ -58,7 +58,8 @@ def play(task_id: str, cfg: PlayConfig) -> None:
   ckpt_dir = resolve_checkpoint_dir(cfg.checkpoint_dir)
   run_config = load_run_config(ckpt_dir)
   runner_cfg = load_runner_cfg(run_config)
-  check_representation_matches(task_id, runner_cfg.representation)
+  saved_repr = run_config.get("representation") or runner_cfg.representation
+  check_representation_matches(task_id, saved_repr)
 
   saved_motion = (
     run_config.get("env_cfg", {})

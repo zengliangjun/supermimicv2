@@ -55,6 +55,20 @@ class SimContextSpec(ABC):
     return int(getattr(asset.indexing, _ENTITY_IDS_ATTR[entity_type])[local_idx].item())
 
 
+_CONTEXT_SPECS: dict[str, type[SimContextSpec]] = {}
+
+
+def register_context_spec(cls: type[SimContextSpec]) -> type[SimContextSpec]:
+  """Register a :class:`SimContextSpec` subclass by its ``name`` (decorator).
+
+  Registration order defines the column layout of the normalized context, which
+  is persisted per checkpoint — keep it stable when adding new specs.
+  """
+  _CONTEXT_SPECS[cls.name] = cls
+  return cls
+
+
+@register_context_spec
 class FootFrictionSpec(SimContextSpec):
   """Per-env tangential foot friction read from one matching geom.
 
@@ -99,6 +113,7 @@ class FootFrictionSpec(SimContextSpec):
     return env.sim.model.geom_friction[:, self._geom_idx : self._geom_idx + 1, 0]
 
 
+@register_context_spec
 class CoMOffsetSpec(SimContextSpec):
   name = "base_com"
   dim = 3
@@ -130,6 +145,7 @@ class CoMOffsetSpec(SimContextSpec):
     return env.sim.model.body_ipos[:, self._body_id, :]
 
 
+@register_context_spec
 class EncoderBiasSpec(SimContextSpec):
   name = "encoder_bias"
   dim = 0  # set in bind() from asset.num_joints
@@ -168,17 +184,14 @@ class SimContext(nn.Module):
     Spec order here is the column layout of the normalized context: the replay
     buffer's ``sim_ctx`` field and the Dynamics input.
     """
-    candidates: tuple[type[SimContextSpec], ...] = (
-      FootFrictionSpec,
-      CoMOffsetSpec,
-      EncoderBiasSpec,
-    )
-    specs = [c() for c in candidates if c.name in env.cfg.events]
+    specs = [
+      cls() for name, cls in _CONTEXT_SPECS.items() if name in env.cfg.events
+    ]
     if not specs:
       raise RuntimeError(
         "No sim_ctx specs derived from env.cfg.events. "
-        "Enable at least one DR event (foot_friction, base_com, encoder_bias) "
-        "in the task cfg."
+        f"Registered specs: {sorted(_CONTEXT_SPECS)}; enable at least one "
+        "matching DR event in the task cfg."
       )
     return cls(specs, [r for s in specs for r in s.bind(env)]).to(env.device)
 

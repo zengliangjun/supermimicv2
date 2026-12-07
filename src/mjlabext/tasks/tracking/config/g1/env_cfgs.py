@@ -1,63 +1,83 @@
+"""Environment configurations for the SuperMimic G1 tracking task.
 
-from mjlab.tasks.tracking.config.g1 import env_cfgs
+Robot-agnostic term definitions live in
+:mod:`mjlabext.tasks.tracking.config.base`; this module wires them to the G1
+robot values from :mod:`.constants` and assembles the final
+``ManagerBasedRlEnvCfg``.
+"""
+
+from __future__ import annotations
+
 from mjlab.envs import ManagerBasedRlEnvCfg
-from mjlab.managers.termination_manager import TerminationTermCfg
-from mjlabext.tasks.tracking.mdp import terminations, commands
-from mjlab.tasks.tracking.tracking_env_cfg import VELOCITY_RANGE
+from mjlab.scene import SceneCfg
+from mjlab.sim import MujocoCfg, SimulationCfg
+from mjlab.terrains import TerrainEntityCfg
 
-def unitree_g1_flat_tracking_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
-    """Create generalized-coordinate world model environment configuration based on G1 tracking."""
-    cfg = env_cfgs.unitree_g1_flat_tracking_env_cfg(play=play)
-    cfg.terminations["motion_end"] = TerminationTermCfg(
-        func=terminations.motion_end, 
-        time_out=True, 
-        params={"command_name": "motion"}
-    )
-    cfg.commands["motion"] = commands.MotionCommandCfg(
-        entity_name="robot",
-        resampling_time_range=(1.0e9, 1.0e9),
-        debug_vis=True,
-        pose_range={
-            "x": (-0.05, 0.05),
-            "y": (-0.05, 0.05),
-            "z": (-0.01, 0.01),
-            "roll": (-0.1, 0.1),
-            "pitch": (-0.1, 0.1),
-            "yaw": (-0.2, 0.2),
-        },
-        velocity_range=VELOCITY_RANGE,
-        joint_position_range=(-0.1, 0.1),
-        # Override in robot cfg.
-        motion_file="",
-        anchor_body_name="",
-        body_names=(),
-    )
+from mjlabext.tasks.tracking.config.base.events import make_events
+from mjlabext.tasks.tracking.config.base.mdps import (
+  make_actions,
+  make_commands,
+  make_curriculum,
+  make_metrics,
+  make_terminations,
+)
+from mjlabext.tasks.tracking.config.base.observations import (
+  _sensor_actor_group,  # noqa: F401  (re-exported for existing importers)
+  make_observations,
+)
+from mjlabext.tasks.tracking.config.base.rewards import make_rewards
+from mjlabext.tasks.tracking.config.g1.constants import (
+  ACTION_SCALE,
+  ANCHOR_BODY,
+  BODY_NAMES,
+  COM_BODY,
+  FOOT_GEOM_NAMES,
+)
+from mjlabext.tasks.tracking.config.g1.scene import make_scene
 
-    motion_cmd = cfg.commands["motion"]
-    assert isinstance(motion_cmd, commands.MotionCommandCfg)
-    motion_cmd.anchor_body_name = "torso_link"
-    motion_cmd.body_names = (
-        "pelvis",
-        "left_hip_roll_link",
-        "left_knee_link",
-        "left_ankle_roll_link",
-        "right_hip_roll_link",
-        "right_knee_link",
-        "right_ankle_roll_link",
-        "torso_link",
-        "left_shoulder_roll_link",
-        "left_elbow_link",
-        "left_wrist_yaw_link",
-        "right_shoulder_roll_link",
-        "right_elbow_link",
-        "right_wrist_yaw_link",
-    )
+__all__ = ["gencoord_env_cfg", "maxcoord_env_cfg"]
 
-    # Disable RSI randomization.
-    motion_cmd.pose_range = {}
-    motion_cmd.velocity_range = {}
 
-    motion_cmd.sampling_mode = "start"
+def gencoord_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+  """Create generalized-coordinate world model environment configuration based on G1 tracking."""
+  cfg = ManagerBasedRlEnvCfg(
+    scene=SceneCfg(terrain=TerrainEntityCfg(terrain_type="plane"), num_envs=1),
+    sim=SimulationCfg(
+      nconmax=35,
+      njmax=250,
+      mujoco=MujocoCfg(
+        timestep=0.005,
+        iterations=10,
+        ls_iterations=20,
+      ),
+    ),
+    decimation=4,
+    # Play mode runs an effectively infinite episode.
+    episode_length_s=int(1e9) if play else 10.0,
+  )
 
-    return cfg
+  make_scene(cfg)
+  make_actions(cfg, scale=ACTION_SCALE)
+  make_commands(cfg, body_names=BODY_NAMES, anchor_body_name=ANCHOR_BODY)
+  make_observations(cfg, maxcoord=False)
+  make_events(cfg, com_body_names=(COM_BODY,), foot_geom_names=FOOT_GEOM_NAMES)
+  make_rewards(cfg)
+  make_terminations(cfg)
+  make_curriculum(cfg)
+  make_metrics(cfg)
 
+  return cfg
+
+
+def maxcoord_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+  """Create maximal-coordinate world model environment configuration.
+
+  Extends the base gencoord_env_cfg by replacing the full_state and goal
+  observation groups with per-body maximal coordinate versions.
+  """
+  cfg = gencoord_env_cfg(play=play)
+
+  # Override full state: per-body maximal coordinates
+  make_observations(cfg, maxcoord=True)
+
+  return cfg

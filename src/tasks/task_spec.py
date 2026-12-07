@@ -194,9 +194,70 @@ class VelocityTaskCfg:
 
 @dataclass(frozen=True)
 class TasksCfg:
-  """Per-task hyperparameters. Field order defines slot block ordering."""
+  """Per-task hyperparameters.
+
+  ``enabled`` fixes the slot order of the multi-encoder actor; the first enabled
+  task is the latent-BC anchor. Adding a new task type means registering a
+  builder (see :func:`register_task`) and listing its name here.
+  """
 
   velocity: VelocityTaskCfg = field(default_factory=VelocityTaskCfg)
+  enabled: tuple[str, ...] = ("motion", "velocity")
+  """Task slots to build, in slot order."""
+
+
+TaskBuilder = Callable[["TasksCfg", "StateRepresentation", int, str], TaskSpec]
+"""``(tasks_cfg, representation, num_goals, device) -> TaskSpec``."""
+
+_TASK_BUILDERS: dict[str, TaskBuilder] = {}
+
+
+def register_task(name: str):
+  """Register a task builder under ``name`` (decorator).
+
+  Builders receive the resolved :class:`TasksCfg` so per-task hyperparameters
+  stay in config while the task logic lives in its own module. External
+  applications add a task with::
+
+    @register_task("reach")
+    def build_reach(tasks, representation, num_goals, device): ...
+  """
+
+  def deco(builder: TaskBuilder) -> TaskBuilder:
+    _TASK_BUILDERS[name] = builder
+    return builder
+
+  return deco
+
+
+@register_task("motion")
+def _build_motion_task(
+  tasks: TasksCfg,
+  representation: "StateRepresentation",
+  num_goals: int,
+  device: str,
+) -> TaskSpec:
+  del tasks, device
+  return make_motion_task(representation, num_goals)
+
+
+@register_task("velocity")
+def _build_velocity_task(
+  tasks: TasksCfg,
+  representation: "StateRepresentation",
+  num_goals: int,
+  device: str,
+) -> TaskSpec:
+  del representation, num_goals
+  velocity = tasks.velocity
+  return make_velocity_task(
+    velocity.lin_vel_x_range,
+    velocity.lin_vel_y_range,
+    velocity.ang_vel_z_range,
+    velocity.window_frames,
+    velocity.command_noise,
+    device,
+  )
 
 
 def resolve_task_specs(
@@ -205,14 +266,13 @@ def resolve_task_specs(
   num_goals: int,
   device: str = "cpu",
 ) -> list[TaskSpec]:
-  return [
-    make_motion_task(representation, num_goals),
-    make_velocity_task(
-      tasks.velocity.lin_vel_x_range,
-      tasks.velocity.lin_vel_y_range,
-      tasks.velocity.ang_vel_z_range,
-      tasks.velocity.window_frames,
-      tasks.velocity.command_noise,
-      device,
-    ),
-  ]
+  """Build the enabled task slots, in ``tasks.enabled`` order."""
+  specs: list[TaskSpec] = []
+  for name in tasks.enabled:
+    builder = _TASK_BUILDERS.get(name)
+    if builder is None:
+      raise ValueError(
+        f"Unknown task: {name}. Registered: {sorted(_TASK_BUILDERS)}."
+      )
+    specs.append(builder(tasks, representation, num_goals, device))
+  return specs

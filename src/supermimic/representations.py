@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Callable, Literal
 
 import torch
 import torch.nn as nn
@@ -52,7 +52,31 @@ from supermimic.utils.maxcoord_helpers import (
   reconstruct_full_from_aux_and_rep,
   world_frame_bodies,
 )
-from supermimic.utils.tracking_reward import tracking_reward
+
+
+RepresentationBuilder = Callable[[int, torch.Tensor], "StateRepresentation"]
+"""``(full_state_dim, default_joint_pos) -> StateRepresentation``.
+
+Builders only construct the representation; :func:`create_representation` wires
+the shared training/reward state (obs mode, noise bounds, dt, substep coeff).
+"""
+
+_REPRESENTATION_BUILDERS: dict[str, RepresentationBuilder] = {}
+
+
+def register_representation(name: str):
+  """Register a representation builder under ``name`` (decorator).
+
+  External applications add a new state representation by implementing
+  :class:`StateRepresentation` and decorating its builder with
+  ``@register_representation("myrep")`` — no core edit required.
+  """
+
+  def deco(builder: RepresentationBuilder) -> RepresentationBuilder:
+    _REPRESENTATION_BUILDERS[name] = builder
+    return builder
+
+  return deco
 
 
 def create_representation(
@@ -65,19 +89,13 @@ def create_representation(
   actor_obs_mode: str,
 ) -> StateRepresentation:
   """Create a state representation wired up for training and reward compute."""
-  if name == "gencoord":
-    num_joints = infer_num_joints_from_state_dim(full_state_dim)
-    rep: StateRepresentation = GenCoordRepresentation(num_joints, default_joint_pos)
-  elif name == "maxcoord":
-    if full_state_dim % 13 != 0:
-      raise ValueError(
-        f"Maxcoord full_state_dim ({full_state_dim}) must be divisible by 13"
-      )
-    rep = MaxCoordRepresentation(full_state_dim // 13, default_joint_pos)
-  else:
+  builder = _REPRESENTATION_BUILDERS.get(name)
+  if builder is None:
     raise ValueError(
-      f"Unknown representation: {name}. Must be 'gencoord' or 'maxcoord'."
+      f"Unknown representation: {name}. "
+      f"Registered: {sorted(_REPRESENTATION_BUILDERS)}."
     )
+  rep = builder(full_state_dim, default_joint_pos)
   rep.actor_obs_mode = actor_obs_mode
   if actor_obs_mode == "proprio":
     rep.register_buffer(
@@ -305,6 +323,11 @@ class StateRepresentation(nn.Module, ABC):
     """Resolve env-dependent state needed by the reward and the proprio sensor."""
     self._soft_joint_pos_limits = env.scene["robot"].data.soft_joint_pos_limits[0]
 
+  @property
+  def soft_joint_pos_limits(self) -> torch.Tensor:
+    """Per-joint soft position limits, bound from the env in :meth:`bind`."""
+    return self._soft_joint_pos_limits
+
   @abstractmethod
   def joint_state(self, rep_state: torch.Tensor) -> torch.Tensor:
     """``[joint_pos, joint_vel]`` in ``qj`` column order."""
@@ -424,38 +447,6 @@ class StateRepresentation(nn.Module, ABC):
   ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """World-frame ``(pos, rot_mat, lin_vel, ang_vel)`` of the tracked bodies."""
     ...
-
-  def compute_wm_reward_from_reference(
-    self,
-    next_rep_state: torch.Tensor,
-    next_aux_state: torch.Tensor,
-    next_joint_state: torch.Tensor,
-    action: torch.Tensor,
-    last_action: torch.Tensor,
-    target_body_pos_w: torch.Tensor,
-    target_body_quat_w: torch.Tensor,
-    target_body_lin_vel_w: torch.Tensor,
-    target_body_ang_vel_w: torch.Tensor,
-  ) -> torch.Tensor:
-    """Per-env scalar reward used for WM-env rollouts.
-
-    ``action``/``last_action`` are raw policy outputs (pre-scale/offset), as the
-    replay buffer stores them; :class:`supermimic.models.Dynamics` is the sole
-    place the raw→proc transform is applied.
-    """
-    return tracking_reward(
-      next_aux_state,
-      *self.world_frame_bodies(next_aux_state, next_rep_state),
-      next_joint_state,
-      action,
-      last_action,
-      target_body_pos_w,
-      target_body_quat_w,
-      target_body_lin_vel_w,
-      target_body_ang_vel_w,
-      self._soft_joint_pos_limits,
-      self.dt,
-    )
 
   @abstractmethod
   def loss_blocks(
@@ -800,3 +791,27 @@ class MaxCoordRepresentation(StateRepresentation):
       columns, sim_context = self._encoder_bias
       joint_pos_rel = joint_pos_rel + sim_context.denormalize(sim_ctx, columns)
     return torch.cat([projected_gravity, avel[..., 0, :], joint_pos_rel, joint_vel], -1)
+
+
+# ---------------------------------------------------------------------------
+# Built-in representation builders
+# ---------------------------------------------------------------------------
+
+
+@register_representation("gencoord")
+def _build_gencoord(
+  full_state_dim: int, default_joint_pos: torch.Tensor
+) -> StateRepresentation:
+  num_joints = infer_num_joints_from_state_dim(full_state_dim)
+  return GenCoordRepresentation(num_joints, default_joint_pos)
+
+
+@register_representation("maxcoord")
+def _build_maxcoord(
+  full_state_dim: int, default_joint_pos: torch.Tensor
+) -> StateRepresentation:
+  if full_state_dim % 13 != 0:
+    raise ValueError(
+      f"Maxcoord full_state_dim ({full_state_dim}) must be divisible by 13"
+    )
+  return MaxCoordRepresentation(full_state_dim // 13, default_joint_pos)

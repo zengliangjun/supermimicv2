@@ -7,6 +7,7 @@ import types
 from typing import Any, Union, get_args, get_origin, get_type_hints
 
 from supermimic.runners.supermimic_runner import SuperMimicRunnerCfg
+from supermimic.task_repr import check_representation_matches  # noqa: F401  (re-exported)
 
 
 def load_runner_cfg(run_config: dict[str, Any]) -> SuperMimicRunnerCfg:
@@ -25,17 +26,6 @@ def load_runner_cfg(run_config: dict[str, Any]) -> SuperMimicRunnerCfg:
   if defaulted:
     print(f"[WARN] run cfg missing fields, using current defaults: {defaulted}")
   return cfg
-
-
-def check_representation_matches(task_id: str, representation_name: str) -> None:
-  """The task fixes the env's obs layout; a run trained with the other
-  representation would rebuild — and fail to load — at the wrong shapes."""
-  expected = "maxcoord" if "MaxCoord" in task_id else "gencoord"
-  if representation_name != expected:
-    raise ValueError(
-      f"{task_id} is a {expected} task but the run was trained with "
-      f"{representation_name}; pass a matching task id"
-    )
 
 
 def _rebuild(cls: type, raw: dict[str, Any], defaulted: list[str], prefix: str) -> Any:

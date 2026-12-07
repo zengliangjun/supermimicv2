@@ -19,11 +19,11 @@ from mjlab.rl import RslRlVecEnvWrapper
 from mjlab.tasks.registry import load_env_cfg
 from supermimic.utils.torch_compat import configure_torch_backends_compat
 
-import supermimic.tasks  # noqa: F401
+import mjlabext.tasks.tracking.config.g1  # noqa: F401
 from supermimic.representations import extract_actor_goal
 from supermimic.runners.run_config import check_representation_matches, load_runner_cfg
 from supermimic.runners.supermimic_runner import build_actor, build_world_model
-from supermimic.tasks.task_spec import build_actor_obs_td
+from tasks.task_spec import build_actor_obs_td
 from supermimic.utils.checkpoints import load_run_config, resolve_checkpoint_dir
 
 
@@ -51,7 +51,8 @@ def benchmark(cfg: BenchmarkConfig) -> None:
   ckpt_dir = resolve_checkpoint_dir(cfg.checkpoint_dir)
   run_config = load_run_config(ckpt_dir)
   runner_cfg = load_runner_cfg(run_config)
-  check_representation_matches(cfg.task_id, runner_cfg.representation)
+  saved_repr = run_config.get("representation") or runner_cfg.representation
+  check_representation_matches(cfg.task_id, saved_repr)
 
   model_dir = ckpt_dir
   bundle = torch.load(model_dir / "world_model.pt", map_location=device)

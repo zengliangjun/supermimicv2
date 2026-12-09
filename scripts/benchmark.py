@@ -20,10 +20,10 @@ from mjlab.tasks.registry import load_env_cfg
 from supermimic.utils.torch_compat import configure_torch_backends_compat
 
 import mjlabext.tasks.tracking.config.g1  # noqa: F401
-from supermimic.representations import extract_actor_goal
-from supermimic.runners.run_config import check_representation_matches, load_runner_cfg
-from supermimic.runners.supermimic_runner import build_actor, build_world_model
-from tasks.task_spec import build_actor_obs_td
+from supermimic.semantics.state import extract_actor_goal
+from supermimic.rl.runner.run_config import check_representation_matches, load_runner_cfg
+from supermimic.rl.runner.supermimic_runner import build_actor, build_world_model
+from supermimic.semantics.command import build_actor_obs_td
 from supermimic.utils.checkpoints import load_run_config, resolve_checkpoint_dir
 
 

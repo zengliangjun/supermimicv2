@@ -14,14 +14,14 @@ import torch
 from mjlabext.viewer.native.viewer import NativeMujocoViewer
 from mjlabext.viewer.viser.viewer import ViserPlayViewer
 
-from supermimic.models import Dynamics
-from supermimic.representations import (
+from supermimic.modules import Dynamics
+from supermimic.semantics.state import (
   MaxCoordRepresentation,
   StateRepresentation,
   extract_actor_goal,
 )
-from supermimic.sim_context import SimContext
-from tasks.task_spec import (
+from supermimic.semantics.context import SimContext
+from supermimic.semantics.command import (
   ContinuousGoalSpec,
   DiscreteGoalSpec,
   TaskSpec,

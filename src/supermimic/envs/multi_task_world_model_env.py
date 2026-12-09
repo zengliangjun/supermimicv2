@@ -8,14 +8,14 @@ import torch
 from tensordict import TensorDict
 
 from supermimic.envs.world_model_env import WorldModelEnv
-from tasks.task_spec import build_actor_obs_td
+from supermimic.semantics.command import build_actor_obs_td
 
 if TYPE_CHECKING:
-  from supermimic.models import Dynamics
-  from supermimic.replay_buffer import ReplayBuffer
-  from supermimic.representations import StateRepresentation
-  from supermimic.rewards import RewardFn
-  from tasks.task_spec import TaskSpec
+  from supermimic.modules import Dynamics
+  from supermimic.storage import ReplayBuffer
+  from supermimic.semantics.state import StateRepresentation
+  from supermimic.semantics.reward import RewardFn
+  from supermimic.semantics.command import TaskSpec
 
 
 class MultiTaskWorldModelEnv(WorldModelEnv):

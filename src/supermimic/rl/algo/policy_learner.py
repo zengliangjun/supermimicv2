@@ -9,7 +9,7 @@ import torch.nn as nn
 from tensordict import TensorDict
 
 from supermimic.envs.world_model_env import WorldModelEnv
-from supermimic.learners.learner_utils import (
+from supermimic.rl.algo.learner_utils import (
   CapturedUpdate,
   _optimize_step,
   build_optimizers,

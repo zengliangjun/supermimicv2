@@ -8,8 +8,8 @@ from rsl_rl.algorithms import PPO
 from rsl_rl.storage import RolloutStorage
 from tensordict import TensorDict
 
-from supermimic.representations import extract_actor_goal
-from supermimic.runners.supermimic_runner import BaseRunner, BaseRunnerCfg
+from supermimic.semantics.state import extract_actor_goal
+from supermimic.rl.runner.supermimic_runner import BaseRunner, BaseRunnerCfg
 from supermimic.utils.checkpoints import log_model_artifact
 
 

@@ -22,12 +22,13 @@ from typing import TYPE_CHECKING, Any
 import torch
 from tensordict import TensorDict
 
-from supermimic.replay_buffer import ReplayBuffer
-from supermimic.rewards import RewardFn, motion_tracking_reward
+from supermimic.storage import ReplayBuffer
+from supermimic.semantics.reward import RewardFn, build_reward_fn
+from supermimic.semantics.termination import build_termination_fn
 
 if TYPE_CHECKING:
-  from supermimic.models import Dynamics
-  from supermimic.representations import StateRepresentation
+  from supermimic.modules import Dynamics
+  from supermimic.semantics.state import StateRepresentation
 
 
 class WorldModelEnv(ABC):
@@ -56,7 +57,10 @@ class WorldModelEnv(ABC):
     self.num_envs = batch_size
     self.replay_buffer = replay_buffer
     self.history_length = history_length
-    self._reward_fn: RewardFn = reward_fn or motion_tracking_reward
+    # Assemble the default reward once from the task's reward config (the
+    # single source of truth for term weights/params); the step path just calls
+    # the bound callable — no second assembly in the world-model env.
+    self._reward_fn: RewardFn = reward_fn or build_reward_fn(env, self.representation)
 
     # Analytic per-step reward ceiling: positive tracking-reward weights, dt-scaled.
     self.max_step_reward = env.unwrapped.step_dt * sum(
@@ -73,10 +77,11 @@ class WorldModelEnv(ABC):
       raise ValueError(
         f"termination_softness must be positive, got {termination_softness}"
       )
-    terms = env.cfg.terminations
-    self._termination_softness = termination_softness
-    self._anchor_pos_threshold = terms["anchor_pos"].params["threshold"]
-    self._anchor_ori_threshold = terms["anchor_ori"].params["threshold"]
+    # Assemble the soft termination once from the task's termination config (the
+    # single source of truth for thresholds); time_out-style terms are skipped.
+    self._termination_fn = build_termination_fn(
+      env, self._anchor_index, termination_softness
+    )
 
   # ------------------------------------------------------------------
   # Subclass surface
@@ -207,20 +212,8 @@ class WorldModelEnv(ABC):
     ref_body_pos_w: torch.Tensor,
     ref_body_quat_w: torch.Tensor,
   ) -> torch.Tensor:
-    """Soft termination from the real threshold rules."""
-    anchor_pos_w = ref_body_pos_w[:, self._anchor_index]
-    anchor_quat_w = ref_body_quat_w[:, self._anchor_index]
-    root_pos, root_quat = aux_state[..., :3], aux_state[..., 3:7]
-    height_error = (anchor_pos_w[..., 2] - root_pos[..., 2]).abs()
-    # Gravity's z in a body frame is 2(x^2 + y^2) - 1 for a unit quaternion.
-    ref_gravity_z = 2 * (anchor_quat_w[..., 1:3] ** 2).sum(-1) - 1.0
-    root_gravity_z = 2 * (root_quat[..., 1:3] ** 2).sum(-1) - 1.0
-    tilt_error = (ref_gravity_z - root_gravity_z).abs()
-    normalized_error = torch.maximum(
-      height_error / self._anchor_pos_threshold,
-      tilt_error / self._anchor_ori_threshold,
-    )
-    return torch.sigmoid((normalized_error - 1.0) / self._termination_softness)
+    """Soft termination from the task's declared threshold terms."""
+    return self._termination_fn(aux_state, ref_body_pos_w, ref_body_quat_w)
 
   def _on_reset(self, batch: TensorDict) -> None:
     """Seed motion times from the sampled batch and refresh goals."""

@@ -17,12 +17,12 @@ import torch
 from mjlab.utils.lab_api.math import quat_apply_inverse
 from tensordict import TensorDict
 
-from supermimic.representations import actor_goal_dim
+from supermimic.semantics.command.goal_spec import actor_goal_dim
 
 if TYPE_CHECKING:
   from mjlab.tasks.tracking.mdp.commands import MotionLoader
 
-  from supermimic.representations import StateRepresentation
+  from supermimic.semantics.state import StateRepresentation
 
 
 @dataclass(frozen=True)

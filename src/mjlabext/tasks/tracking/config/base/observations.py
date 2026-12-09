@@ -13,8 +13,7 @@ from mjlab.tasks.tracking import mdp as tracking_mdp
 from mjlab.utils.noise import UniformNoiseCfg as Unoise
 from mjlabext.tasks.tracking.mdp.commands import MotionCommand
 
-from supermimic.representations import (
-  PROPRIO_NOISE_HALF_WIDTHS,
+from supermimic.semantics.state import (
   assemble_anchor_window,
   motion_anchor_window,
   motion_goal_window,
@@ -111,14 +110,25 @@ def motion_anchor_ori_b(
 # ---------------------------------------------------------------------------
 
 
-def _add_term(terms: dict[str, ObservationTermCfg], name: str, func, **params) -> None:
-  """Insert a proprio term keyed by ``name``; noise pulled from the shared spec."""
-  half = PROPRIO_NOISE_HALF_WIDTHS[name]
+def _add_term(
+  terms: dict[str, ObservationTermCfg],
+  name: str,
+  func,
+  *,
+  noise_half: float = 0.0,
+  **params,
+) -> None:
+  """Insert a proprio term keyed by ``name``; noise is declared here.
+
+  The per-term uniform noise half-width is part of the task config (the single
+  source of truth); the world-model representation reads it back from this
+  group to build its noise bounds.
+  """
   kwargs: dict = {"func": func}
   if params:
     kwargs["params"] = params
-  if half > 0:
-    kwargs["noise"] = Unoise(n_min=-half, n_max=half)
+  if noise_half > 0:
+    kwargs["noise"] = Unoise(n_min=-noise_half, n_max=noise_half)
   terms[name] = ObservationTermCfg(**kwargs)
 
 
@@ -132,10 +142,16 @@ def _sensor_actor_group() -> ObservationGroupCfg:
   share one noise spec.
   """
   terms: dict[str, ObservationTermCfg] = {}
-  _add_term(terms, "projected_gravity", mdp.projected_gravity)
-  _add_term(terms, "base_ang_vel", mdp.builtin_sensor, sensor_name="robot/imu_ang_vel")
-  _add_term(terms, "joint_pos", mdp.joint_pos_rel, biased=True)
-  _add_term(terms, "joint_vel", mdp.joint_vel_rel)
+  _add_term(terms, "projected_gravity", mdp.projected_gravity, noise_half=0.05)
+  _add_term(
+    terms,
+    "base_ang_vel",
+    mdp.builtin_sensor,
+    noise_half=0.2,
+    sensor_name="robot/imu_ang_vel",
+  )
+  _add_term(terms, "joint_pos", mdp.joint_pos_rel, noise_half=0.01, biased=True)
+  _add_term(terms, "joint_vel", mdp.joint_vel_rel, noise_half=0.5)
   _add_term(terms, "actions", mdp.last_action)
   return ObservationGroupCfg(
     terms=terms, concatenate_terms=True, enable_corruption=False

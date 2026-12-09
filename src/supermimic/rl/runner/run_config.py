@@ -6,8 +6,8 @@ import dataclasses
 import types
 from typing import Any, Union, get_args, get_origin, get_type_hints
 
-from supermimic.runners.supermimic_runner import SuperMimicRunnerCfg
-from supermimic.task_repr import check_representation_matches  # noqa: F401  (re-exported)
+from supermimic.rl.runner.supermimic_runner import SuperMimicRunnerCfg
+from supermimic.envs.task_repr import check_representation_matches  # noqa: F401  (re-exported)
 
 
 def load_runner_cfg(run_config: dict[str, Any]) -> SuperMimicRunnerCfg:

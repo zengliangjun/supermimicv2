@@ -24,8 +24,8 @@ from mjlabext.tasks.tracking.mdp import commands
 from supermimic.utils.torch_compat import configure_torch_backends_compat
 
 import mjlabext.tasks.tracking.config.g1  # noqa: F401
-from supermimic.runners.run_config import check_representation_matches, load_runner_cfg
-from supermimic.runners.supermimic_runner import build_actor, build_world_model
+from supermimic.rl.runner.run_config import check_representation_matches, load_runner_cfg
+from supermimic.rl.runner.supermimic_runner import build_actor, build_world_model
 from mjlabext.viewer.viewers import (
   SuperMimicNativeViewer,
   SuperMimicViserViewer,

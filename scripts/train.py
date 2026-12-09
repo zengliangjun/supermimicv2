@@ -20,8 +20,8 @@ from mjlab.tasks.registry import list_tasks, load_env_cfg
 
 from mjlabext.tasks.tracking.train_utils import create_env, setup_device
 import mjlabext.tasks.tracking.config.g1  # noqa: F401
-from supermimic.runners.supermimic_runner import SuperMimicRunner, SuperMimicRunnerCfg
-from supermimic.task_repr import get_task_representation
+from supermimic.rl.runner.supermimic_runner import SuperMimicRunner, SuperMimicRunnerCfg
+from supermimic.envs.task_repr import get_task_representation
 
 
 @dataclass

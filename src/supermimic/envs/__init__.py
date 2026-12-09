@@ -1,1 +1,1 @@
-"""WM env package — multi-task differentiable rollout for BPTT/AC."""
+"""World-model env package — differentiable rollout plus env-task metadata."""

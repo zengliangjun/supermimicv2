@@ -15,19 +15,19 @@ from tensordict import TensorDict
 
 from supermimic.envs.motion_tracking_env import MotionTrackingEnv
 from supermimic.envs.multi_task_world_model_env import MultiTaskWorldModelEnv
-from supermimic.learners.policy_learner import (
+from supermimic.rl.algo.policy_learner import (
   ActorCriticPolicyLearner,
   ActorCriticPolicyLearnerCfg,
   BpttPolicyLearner,
   BpttPolicyLearnerCfg,
 )
-from supermimic.learners.wm_learner import WorldModelLearner, WorldModelLearnerCfg
-from supermimic.models import Dynamics, MultiEncoderAE, build_mlp
-from supermimic.replay_buffer import FieldSpec, ReplayBuffer
-from supermimic.representations import StateRepresentation, create_representation
-from supermimic.runners.exporter import export_actor_as_onnx
-from supermimic.runners.reset_sampling import ReturnSampler, ReturnSamplerCfg
-from supermimic.sim_context import SimContext
+from supermimic.rl.algo.wm_learner import WorldModelLearner, WorldModelLearnerCfg
+from supermimic.modules import Dynamics, MultiEncoderAE, build_mlp
+from supermimic.storage import FieldSpec, ReplayBuffer
+from supermimic.semantics.state import StateRepresentation, create_representation
+from supermimic.rl.runner.exporter import export_actor_as_onnx
+from supermimic.rl.runner.reset_sampling import ReturnSampler, ReturnSamplerCfg
+from supermimic.semantics.context import SimContext
 from supermimic.utils.checkpoints import (
   log_model_artifact,
   resolve_checkpoint_dir,
@@ -39,7 +39,7 @@ from supermimic.utils.helpers import (
   unpack_obs_dims,
 )
 from supermimic.utils.logger import Logger
-from tasks.task_spec import (
+from supermimic.semantics.command import (
   TasksCfg,
   build_actor_obs_td,
   resolve_task_specs,

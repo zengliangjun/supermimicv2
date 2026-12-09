@@ -2,7 +2,7 @@
 
 from mjlab.tasks.registry import load_rl_cfg, register_mjlab_task
 
-from supermimic.task_repr import register_task_representation
+from supermimic.envs.task_repr import register_task_representation
 
 from .env_cfgs import gencoord_env_cfg, maxcoord_env_cfg
 

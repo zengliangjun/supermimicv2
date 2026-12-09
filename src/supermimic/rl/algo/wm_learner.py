@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 import torch
 from tensordict import TensorDict
 
-from supermimic.learners.learner_utils import (
+from supermimic.rl.algo.learner_utils import (
   CapturedUpdate,
   _optimize_step,
   build_optimizers,
@@ -18,8 +18,8 @@ from supermimic.learners.learner_utils import (
 from supermimic.utils.compile import compile_or_eager
 
 if TYPE_CHECKING:
-  from supermimic.models import Dynamics
-  from supermimic.representations import StateRepresentation
+  from supermimic.modules import Dynamics
+  from supermimic.semantics.state import StateRepresentation
 
 
 @dataclass

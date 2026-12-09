@@ -1,44 +1,41 @@
-"""State representations for the world model.
+"""Pure state-space math for the world model.
 
-Two representations are provided:
-- GenCoordRepresentation: generalized-coordinate (joint-space) representation
-- MaxCoordRepresentation: maximal-coordinate per-body representation
+A ``StateSpace`` answers two questions and nothing else: how a full simulated
+state is encoded into the world model's representation, and how a predicted
+delta is integrated back into the next state. It owns no observations, no
+goals, and no policy-facing concerns — those live in ``obs_spec`` and
+``goal_spec``.
+
+Two spaces are provided:
+- :class:`GenCoordSpace`: generalized-coordinate (joint-space)
+- :class:`MaxCoordSpace`: maximal-coordinate per-body
 """
 
 from __future__ import annotations
 
 import math
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING, Callable, Literal
+from typing import TYPE_CHECKING
 
 import torch
 import torch.nn as nn
-from mjlab.utils.lab_api.math import (
-  matrix_from_quat,
-  quat_apply,
-  quat_apply_inverse,
-  subtract_frame_transforms,
-)
-
-from supermimic.utils.compile import compile_or_eager
+from mjlab.utils.lab_api.math import matrix_from_quat, quat_apply, quat_apply_inverse
 
 if TYPE_CHECKING:
   from mjlab.envs import ManagerBasedRlEnv
-  from mjlab.tasks.tracking.mdp.commands import MotionLoader
   from mjlab.utils.forward_kinematics import ForwardKinematics
 
-  from supermimic.sim_context import SimContext
+  from supermimic.semantics.context import SimContext
 
+from supermimic.semantics.state.obs_spec import PROPRIO_WM_TERM_ORDER
 from supermimic.utils.analytic_ik import AnalyticIK
 from supermimic.utils.gencoord_helpers import (
   compute_gencoord_state,
   decompose_rep_state,
-  infer_num_joints_from_state_dim,
   rep_state_dim_from_num_joints,
 )
 from supermimic.utils.helpers import (
   quat_integrate,
-  quat_to_rot6d,
   rodrigues_apply,
   rodrigues_precompute,
   rot6d_to_matrix,
@@ -54,116 +51,6 @@ from supermimic.utils.maxcoord_helpers import (
 )
 
 
-RepresentationBuilder = Callable[[int, torch.Tensor], "StateRepresentation"]
-"""``(full_state_dim, default_joint_pos) -> StateRepresentation``.
-
-Builders only construct the representation; :func:`create_representation` wires
-the shared training/reward state (obs mode, noise bounds, dt, substep coeff).
-"""
-
-_REPRESENTATION_BUILDERS: dict[str, RepresentationBuilder] = {}
-
-
-def register_representation(name: str):
-  """Register a representation builder under ``name`` (decorator).
-
-  External applications add a new state representation by implementing
-  :class:`StateRepresentation` and decorating its builder with
-  ``@register_representation("myrep")`` — no core edit required.
-  """
-
-  def deco(builder: RepresentationBuilder) -> RepresentationBuilder:
-    _REPRESENTATION_BUILDERS[name] = builder
-    return builder
-
-  return deco
-
-
-def create_representation(
-  name: str,
-  full_state_dim: int,
-  num_actions: int,
-  dt: float,
-  decimation: int,
-  default_joint_pos: torch.Tensor,
-  actor_obs_mode: str,
-) -> StateRepresentation:
-  """Create a state representation wired up for training and reward compute."""
-  builder = _REPRESENTATION_BUILDERS.get(name)
-  if builder is None:
-    raise ValueError(
-      f"Unknown representation: {name}. "
-      f"Registered: {sorted(_REPRESENTATION_BUILDERS)}."
-    )
-  rep = builder(full_state_dim, default_joint_pos)
-  rep.actor_obs_mode = actor_obs_mode
-  if actor_obs_mode == "proprio":
-    rep.register_buffer(
-      "_proprio_noise_bounds",
-      rep.proprio_noise_bounds(num_actions, default_joint_pos.device),
-      persistent=False,
-    )
-  rep.dt = dt
-  # Semi-implicit composition of `decimation` substeps under constant accel.
-  rep.substep_coeff = (decimation + 1) / (2 * decimation)
-  return rep
-
-
-# ---------------------------------------------------------------------------
-# Goal layout constants
-# ---------------------------------------------------------------------------
-# Reference-motion frames exposed in the goal window: a strided future window of
-# NUM_GOAL_FRAMES frames spaced GOAL_FRAME_STRIDE motion steps apart. Motion runs
-# at the control rate (one frame per env step, ~50 Hz / 0.02 s), so stride 5
-# ≈ 0.1 s spacing and a ~0.9 s lookahead with 10 frames.
-NUM_GOAL_FRAMES = 10
-GOAL_FRAME_STRIDE = 5
-
-# wm_goal  = [content, rel_pos_b(3*N), rel_ori_b(6*N)]
-# actor_goal = [content, rel_ori_b(6*N)]
-# content = NUM_GOAL_FRAMES joint targets: per frame [joint_pos, joint_vel].
-GOAL_REL_POS_DIM = 3 * NUM_GOAL_FRAMES  # rel_pos_b: in wm_goal only
-GOAL_REL_ORI_DIM = 6 * NUM_GOAL_FRAMES  # rel_ori_b: in both wm_goal and actor_goal
-
-
-def actor_goal_dim(num_goals: int) -> int:
-  """Number of goal dimensions seen by the actor (wm_goal minus rel_pos_b)."""
-  return num_goals - GOAL_REL_POS_DIM
-
-
-PROPRIO_NOISE_HALF_WIDTHS: dict[str, float] = {
-  "projected_gravity": 0.05,
-  "base_ang_vel": 0.2,
-  "joint_pos": 0.01,
-  "joint_vel": 0.5,
-  "actions": 0.0,
-}
-
-
-def term_major_to_temporal(
-  flat: torch.Tensor, term_widths: list[int], history_length: int
-) -> torch.Tensor:
-  """Convert mjlab's term-major flat obs to a ``(B, H, sum(w_i))`` frame-major window.
-
-  Input layout ``[term0_t0..tH-1, term1_t0..tH-1, ...]`` is what the deployed
-  actor obs group emits; the decoder consumes frame-major. Applied at the ONNX
-  export boundary so deploy and training see the same window.
-  """
-  parts = []
-  off = 0
-  for w in term_widths:
-    chunk = flat[..., off : off + history_length * w]
-    parts.append(chunk.unflatten(-1, (history_length, w)))
-    off += history_length * w
-  return torch.cat(parts, dim=-1)
-
-
-def extract_actor_goal(wm_goal: torch.Tensor) -> torch.Tensor:
-  """Extract actor goal from full WM goal by removing rel_pos_b dims."""
-  tail = GOAL_REL_POS_DIM + GOAL_REL_ORI_DIM
-  return torch.cat([wm_goal[..., :-tail], wm_goal[..., -GOAL_REL_ORI_DIM:]], dim=-1)
-
-
 def _root_loss_blocks(aux_state: torch.Tensor) -> dict[str, torch.Tensor]:
   """World root position (3) and rotation (9) as squared-error channels.
 
@@ -174,97 +61,11 @@ def _root_loss_blocks(aux_state: torch.Tensor) -> dict[str, torch.Tensor]:
   return {"root_pos": aux_state[..., :3], "root_ori": rot * math.sqrt(0.5)}
 
 
-def _assemble_goal(
-  content: torch.Tensor,
-  root_pos: torch.Tensor,
-  root_quat: torch.Tensor,
-  target_pos: torch.Tensor,
-  target_quat: torch.Tensor,
-) -> tuple[torch.Tensor, torch.Tensor]:
-  """Assemble ``(wm_goal, actor_goal)``; only wm_goal carries the rel_pos dims."""
-  rel_pos, rel_ori = assemble_anchor_window(
-    root_pos, root_quat, target_pos, target_quat
-  )
-  wm_goal = torch.cat([content, rel_pos, rel_ori], dim=-1)
-  actor_goal = torch.cat([content, rel_ori], dim=-1)
-  return wm_goal, actor_goal
-
-
-def goal_window_indices(
-  motion: MotionLoader, motion_times: torch.Tensor
-) -> torch.Tensor:
-  """Clamped windowed frame indices ``[t, t+stride, ..., t+(N-1)*stride]``, ``(E, N)``.
-
-  Future offsets are clamped to the last frame of each env's current clip so the
-  window never bleeds into the next concatenated clip — matching how the env
-  advances ``motion_times``.
-  """
-  clip = torch.searchsorted(motion.motion_ends, motion_times, right=True)
-  # Past-the-end guard: searchsorted returns numel() at the final frame.
-  clip = clip.clamp(max=motion.motion_ends.numel() - 1)
-  last_valid = motion.motion_ends[clip] - 1
-  offsets = (
-    torch.arange(NUM_GOAL_FRAMES, device=motion_times.device) * GOAL_FRAME_STRIDE
-  )
-  return torch.minimum(motion_times[:, None] + offsets, last_valid[:, None])
-
-
-def motion_goal_window(
-  motion: MotionLoader, motion_times: torch.Tensor
-) -> torch.Tensor:
-  """Windowed joint targets as the goal content, ``(E, N * 2J)`` — per frame
-  ``[joint_pos(J), joint_vel(J)]``.
-  """
-  idx = goal_window_indices(motion, motion_times)
-  frames = torch.cat([motion.joint_pos[idx], motion.joint_vel[idx]], dim=-1)
-  return frames.reshape(frames.shape[0], -1)
-
-
-def motion_anchor_window(
-  motion: MotionLoader, motion_times: torch.Tensor
-) -> tuple[torch.Tensor, torch.Tensor]:
-  """Motion anchor (the root) world pose ``(pos (E, N, 3), quat (E, N, 4))`` at
-  the same windowed indices as :func:`motion_goal_window`.
-  """
-  idx = goal_window_indices(motion, motion_times)
-  return motion.root_pos_w[idx], motion.root_quat_w[idx]
-
-
-def assemble_anchor_window(
-  root_pos: torch.Tensor,
-  root_quat: torch.Tensor,
-  target_pos: torch.Tensor,
-  target_quat: torch.Tensor,
-) -> tuple[torch.Tensor, torch.Tensor]:
-  """Per-frame motion anchor expressed relative to the robot's current root.
-
-  ``root_*``: ``(E, 3)`` / ``(E, 4)``; ``target_*``: ``(E, N, 3)`` / ``(E, N, 4)``.
-  Returns flattened ``(rel_pos (E, N*3), rel_ori_rot6d (E, N*6))``. The world-frame
-  origin offset cancels in the relative transform, so callers only need the root
-  and target anchors expressed in a common frame.
-  """
-  num_envs, num_frames = target_pos.shape[:2]
-  root_pos = root_pos[:, None, :].expand(num_envs, num_frames, 3).reshape(-1, 3)
-  root_quat = root_quat[:, None, :].expand(num_envs, num_frames, 4).reshape(-1, 4)
-  rel_pos, rel_ori_w = subtract_frame_transforms(
-    root_pos, root_quat, target_pos.reshape(-1, 3), target_quat.reshape(-1, 4)
-  )
-  rel_pos = rel_pos.reshape(num_envs, -1)
-  rel_ori = quat_to_rot6d(rel_ori_w).reshape(num_envs, -1)
-  return rel_pos, rel_ori
-
-
-_compiled_assemble_goal = compile_or_eager(_assemble_goal, name="assemble_goal")
-
-
-class StateRepresentation(nn.Module, ABC):
-  """Abstract base class for state representations.
-
-  Owns the state-semantics methods (``represent``, ``apply_prediction``,
-  etc.) and the world-model reward.
+class StateSpace(nn.Module, ABC):
+  """Abstract state algebra shared by every representation.
 
   Subclasses must set these instance attributes in ``__init__``:
-    full_state_dim, rep_state_dim, prediction_dim
+    full_state_dim, rep_state_dim, prediction_dim, num_joints
 
   And extend this class attribute to cover every key ``loss_blocks`` returns:
     LOSS_WEIGHT_CONFIG: dict[str, str]
@@ -274,10 +75,9 @@ class StateRepresentation(nn.Module, ABC):
   rep_state_dim: int
   prediction_dim: int
   num_joints: int
-  actor_obs_mode: Literal["rep_state", "proprio"] = "rep_state"
 
   # Each channel group's nominal-error field on ``WorldModelLearnerCfg``. Every
-  # representation scores the integrated root pose; subclasses add their own.
+  # space scores the integrated root pose; subclasses add their own.
   LOSS_WEIGHT_CONFIG: dict[str, str] = {
     "root_pos": "nominal_error_root_pose_pos",
     "root_ori": "nominal_error_root_pose_ori",
@@ -285,9 +85,8 @@ class StateRepresentation(nn.Module, ABC):
 
   substep_coeff: float = 1.0
 
-  # ------------------------------------------------------------------
-  # Abstract methods (must be implemented by subclasses)
-  # ------------------------------------------------------------------
+  def bind(self, env: ManagerBasedRlEnv, sim_context: SimContext) -> None:
+    """Resolve env-dependent state the space needs; no-op by default."""
 
   @abstractmethod
   def represent(self, full_state: torch.Tensor) -> torch.Tensor: ...
@@ -319,126 +118,44 @@ class StateRepresentation(nn.Module, ABC):
     """Reconstruct full state from aux_state + rep_state (on-demand, for viz)."""
     ...
 
-  def bind(self, env: ManagerBasedRlEnv, sim_context: SimContext) -> None:
-    """Resolve env-dependent state needed by the reward and the proprio sensor."""
-    self._soft_joint_pos_limits = env.scene["robot"].data.soft_joint_pos_limits[0]
-
-  @property
-  def soft_joint_pos_limits(self) -> torch.Tensor:
-    """Per-joint soft position limits, bound from the env in :meth:`bind`."""
-    return self._soft_joint_pos_limits
-
   @abstractmethod
   def joint_state(self, rep_state: torch.Tensor) -> torch.Tensor:
     """``[joint_pos, joint_vel]`` in ``qj`` column order."""
     ...
 
   @abstractmethod
+  def obs_term(
+    self,
+    name: str,
+    rep_state: torch.Tensor,
+    aux_state: torch.Tensor,
+    joint_state: torch.Tensor,
+    sim_ctx: torch.Tensor,
+  ) -> torch.Tensor:
+    """Synthesize one named proprio term from the WM-predicted state.
+
+    Names are the task actor obs group's term keys; the assembly order is also
+    task-driven, so this only owns the per-term math.
+    """
+    ...
+
   def compute_wm_obs(
     self,
     rep_state: torch.Tensor,
     aux_state: torch.Tensor,
     joint_state: torch.Tensor,
     sim_ctx: torch.Tensor,
+    term_names: tuple[str, ...] | None = None,
   ) -> torch.Tensor:
-    """Synthesize state-derived proprio from WM-predicted state."""
-    ...
+    """Synthesize the state-derived proprio, in the given term order.
 
-  def proprio_obs_dim(self, num_actions: int) -> int:
-    """Dim of the deploy-shape sensor proprio."""
-    return sum(self.proprio_term_widths(num_actions))
-
-  def proprio_term_widths(self, num_actions: int) -> list[int]:
-    """Widths of ``[projected_gravity, base_ang_vel, joint_pos, joint_vel, actions]``,
-    the sensor proprio in the order ``_sensor_actor_group`` concatenates it."""
-    return [3, 3, self.num_joints, self.num_joints, num_actions]
-
-  def proprio_noise_bounds(
-    self, num_actions: int, device: torch.device | str
-  ) -> torch.Tensor:
-    """Per-dim uniform-noise half-widths matching the sensor proprio layout."""
-    widths = self.proprio_term_widths(num_actions)
-    halves = PROPRIO_NOISE_HALF_WIDTHS.values()
+    ``term_names`` comes from the task's actor obs group (minus ``actions``,
+    which the caller appends); defaults to the standard layout.
+    """
+    names = term_names or PROPRIO_WM_TERM_ORDER
     return torch.cat(
-      [torch.full((w,), h, device=device) for w, h in zip(widths, halves, strict=True)]
-    )
-
-  def actor_obs_dim(self, num_actions: int, num_goals: int, history_length: int) -> int:
-    """Dim of the actor input — ``history_length`` sensor frames (proprio or
-    rep_state) cat'd with the goal."""
-    sensor_or_state = (
-      self.rep_state_dim
-      if self.actor_obs_mode == "rep_state"
-      else self.proprio_obs_dim(num_actions)
-    )
-    return history_length * sensor_or_state + actor_goal_dim(num_goals)
-
-  def add_proprio_noise(self, obs: torch.Tensor) -> torch.Tensor:
-    """Add per-dim uniform proprio jitter — the single noise site shared by the
-    synthesized sensor and the real-sim / imagination history rings."""
-    return obs + ((torch.rand_like(obs) * 2 - 1) * self._proprio_noise_bounds).detach()
-
-  def compute_actor_sensor(
-    self,
-    rep_state: torch.Tensor,
-    sim_ctx: torch.Tensor,
-    aux_state: torch.Tensor | None = None,
-    joint_state: torch.Tensor | None = None,
-    last_action: torch.Tensor | None = None,
-    sim_actor_obs: torch.Tensor | None = None,
-    noisy: bool = False,
-  ) -> torch.Tensor:
-    """Sensor-or-state half of the actor input (no goal).
-
-    Returns ``rep_state`` in rep_state mode. In proprio mode, returns
-    ``sim_actor_obs`` if provided (mjlab's ``obs["actor"]``) else
-    synthesizes via :meth:`compute_wm_obs`; ``noisy=True`` adds per-dim
-    uniform jitter scaled by the precomputed ``_proprio_noise_bounds``. ``aux_state``,
-    ``joint_state`` and ``last_action`` are required only when synthesizing
-    (proprio mode with no ``sim_actor_obs``).
-    """
-    if self.actor_obs_mode == "rep_state":
-      return rep_state
-    if sim_actor_obs is not None:
-      obs = sim_actor_obs
-    else:
-      if aux_state is None or joint_state is None or last_action is None:
-        raise ValueError(
-          "aux_state, joint_state and last_action are required to synthesize "
-          "proprio obs (no sim_actor_obs provided)"
-        )
-      obs = self.compute_wm_obs(rep_state, aux_state, joint_state, sim_ctx)
-      obs = torch.cat([obs, last_action], dim=-1)
-    if noisy:
-      obs = self.add_proprio_noise(obs)
-    return obs
-
-  def build_actor_obs(
-    self, sensor_history: torch.Tensor, actor_goal: torch.Tensor
-  ) -> torch.Tensor:
-    """Flatten the ``(B, history_length, sensor_dim)`` window and cat the goal."""
-    return torch.cat([sensor_history.flatten(start_dim=1), actor_goal], dim=-1)
-
-  # ------------------------------------------------------------------
-  # Default implementations (may be overridden)
-  # ------------------------------------------------------------------
-
-  def compute_wm_goal(
-    self,
-    motion: MotionLoader,
-    motion_times: torch.Tensor,
-    aux_state: torch.Tensor,
-  ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Build ``(wm_goal, actor_goal)`` from the motion window at ``motion_times``.
-
-    The single goal-build path shared by the WM env, the task goal extractor, and
-    the viewer so every site produces an identical layout.
-    """
-    content = motion_goal_window(motion, motion_times)
-    target_pos, target_quat = motion_anchor_window(motion, motion_times)
-    root_pos, root_quat = aux_state[..., :3], aux_state[..., 3:7]
-    return _compiled_assemble_goal(
-      content, root_pos, root_quat, target_pos, target_quat
+      [self.obs_term(n, rep_state, aux_state, joint_state, sim_ctx) for n in names],
+      dim=-1,
     )
 
   @abstractmethod
@@ -459,7 +176,7 @@ class StateRepresentation(nn.Module, ABC):
     ...
 
 
-class GenCoordRepresentation(StateRepresentation):
+class GenCoordSpace(StateSpace):
   """Generalized-coordinate (joint-space) representation.
 
   Full state: [root_pos(3), root_quat(4), qj(N), root_lin_vel(3), root_ang_vel(3), vj(N)]
@@ -469,7 +186,7 @@ class GenCoordRepresentation(StateRepresentation):
   """
 
   LOSS_WEIGHT_CONFIG = {
-    **StateRepresentation.LOSS_WEIGHT_CONFIG,
+    **StateSpace.LOSS_WEIGHT_CONFIG,
     "joint_pos": "nominal_error_joint_pos",
     "joint_vel": "nominal_error_joint_vel",
   }
@@ -484,7 +201,6 @@ class GenCoordRepresentation(StateRepresentation):
     self.fk: ForwardKinematics  # set by bind
 
   def bind(self, env: ManagerBasedRlEnv, sim_context: SimContext) -> None:
-    super().bind(env, sim_context)
     self.fk = env.command_manager.get_term("motion").motion.fk
 
   def represent(self, full_state: torch.Tensor) -> torch.Tensor:
@@ -589,8 +305,9 @@ class GenCoordRepresentation(StateRepresentation):
     _, _, _, _, qj, vj = decompose_rep_state(rep_state)
     return torch.cat([qj, vj], dim=-1)
 
-  def compute_wm_obs(
+  def obs_term(
     self,
+    name: str,
     rep_state: torch.Tensor,
     aux_state: torch.Tensor,
     joint_state: torch.Tensor,
@@ -598,11 +315,19 @@ class GenCoordRepresentation(StateRepresentation):
   ) -> torch.Tensor:
     del aux_state, sim_ctx
     _, g_b, _, w_b, _, _ = decompose_rep_state(rep_state)
+    if name == "projected_gravity":
+      return g_b
+    if name == "base_ang_vel":
+      return w_b
     qj, vj = joint_state.chunk(2, dim=-1)
-    return torch.cat([g_b, w_b, qj - self._default_joint_pos, vj], dim=-1)
+    if name == "joint_pos":
+      return qj - self._default_joint_pos
+    if name == "joint_vel":
+      return vj
+    raise KeyError(f"GenCoordSpace has no proprio term {name!r}")
 
 
-class MaxCoordRepresentation(StateRepresentation):
+class MaxCoordSpace(StateSpace):
   """Maximal-coordinate per-body representation (following control_vae).
 
   Full state: [body_pos(B*3), body_quat(B*4), body_lin_vel(B*3), body_ang_vel(B*3)]
@@ -613,7 +338,7 @@ class MaxCoordRepresentation(StateRepresentation):
   """
 
   LOSS_WEIGHT_CONFIG = {
-    **StateRepresentation.LOSS_WEIGHT_CONFIG,
+    **StateSpace.LOSS_WEIGHT_CONFIG,
     "body_pos": "nominal_error_body_pos",
     "body_rot": "nominal_error_body_rot",
     "body_vel": "nominal_error_body_vel",
@@ -633,7 +358,6 @@ class MaxCoordRepresentation(StateRepresentation):
     self._encoder_bias: tuple[slice, SimContext] | None = None
 
   def bind(self, env: ManagerBasedRlEnv, sim_context: SimContext) -> None:
-    super().bind(env, sim_context)
     robot = env.scene["robot"]
     motion = env.command_manager.get_term("motion")
     self.analytic_ik = AnalyticIK(
@@ -774,44 +498,28 @@ class MaxCoordRepresentation(StateRepresentation):
     _, rot6d, _, avel, _, _ = decompose_maxcoord_rep_state(rep_state, self.num_bodies)
     return torch.cat(self.analytic_ik(rot6d_to_matrix(rot6d), avel), dim=-1)
 
-  def compute_wm_obs(
+  def obs_term(
     self,
+    name: str,
     rep_state: torch.Tensor,
     aux_state: torch.Tensor,
     joint_state: torch.Tensor,
     sim_ctx: torch.Tensor,
   ) -> torch.Tensor:
-    root_quat = aux_state[..., 3:7]
-    g_w = self._gravity_w.expand(*aux_state.shape[:-1], 3)
-    projected_gravity = quat_apply_inverse(root_quat, g_w)
-    _, _, _, avel, _, _ = decompose_maxcoord_rep_state(rep_state, self.num_bodies)
+    if name == "projected_gravity":
+      root_quat = aux_state[..., 3:7]
+      g_w = self._gravity_w.expand(*aux_state.shape[:-1], 3)
+      return quat_apply_inverse(root_quat, g_w)
+    if name == "base_ang_vel":
+      _, _, _, avel, _, _ = decompose_maxcoord_rep_state(rep_state, self.num_bodies)
+      return avel[..., 0, :]
     joint_pos, joint_vel = joint_state.chunk(2, dim=-1)
-    joint_pos_rel = joint_pos - self._default_joint_pos
-    if self._encoder_bias is not None:
-      columns, sim_context = self._encoder_bias
-      joint_pos_rel = joint_pos_rel + sim_context.denormalize(sim_ctx, columns)
-    return torch.cat([projected_gravity, avel[..., 0, :], joint_pos_rel, joint_vel], -1)
-
-
-# ---------------------------------------------------------------------------
-# Built-in representation builders
-# ---------------------------------------------------------------------------
-
-
-@register_representation("gencoord")
-def _build_gencoord(
-  full_state_dim: int, default_joint_pos: torch.Tensor
-) -> StateRepresentation:
-  num_joints = infer_num_joints_from_state_dim(full_state_dim)
-  return GenCoordRepresentation(num_joints, default_joint_pos)
-
-
-@register_representation("maxcoord")
-def _build_maxcoord(
-  full_state_dim: int, default_joint_pos: torch.Tensor
-) -> StateRepresentation:
-  if full_state_dim % 13 != 0:
-    raise ValueError(
-      f"Maxcoord full_state_dim ({full_state_dim}) must be divisible by 13"
-    )
-  return MaxCoordRepresentation(full_state_dim // 13, default_joint_pos)
+    if name == "joint_pos":
+      joint_pos_rel = joint_pos - self._default_joint_pos
+      if self._encoder_bias is not None:
+        columns, sim_context = self._encoder_bias
+        joint_pos_rel = joint_pos_rel + sim_context.denormalize(sim_ctx, columns)
+      return joint_pos_rel
+    if name == "joint_vel":
+      return joint_vel
+    raise KeyError(f"MaxCoordSpace has no proprio term {name!r}")

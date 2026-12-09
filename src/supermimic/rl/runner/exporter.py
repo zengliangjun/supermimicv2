@@ -28,8 +28,8 @@ from mjlab.envs import ManagerBasedRlEnv
 from mjlab.rl.exporter_utils import attach_metadata_to_onnx, get_base_metadata
 from mjlab.tasks.tracking.mdp import MotionCommand
 
-from supermimic.models import MultiEncoderAE
-from supermimic.representations import term_major_to_temporal
+from supermimic.modules import MultiEncoderAE
+from supermimic.semantics.state import term_major_to_temporal
 
 
 def _export_onnx(

@@ -20,8 +20,13 @@ from mjlab.tasks.registry import list_tasks, load_env_cfg
 
 from mjlabext.tasks.tracking.train_utils import create_env, setup_device
 import mjlabext.tasks.tracking.config.g1  # noqa: F401
-from supermimic.rl.runner.supermimic_runner import SuperMimicRunner, SuperMimicRunnerCfg
-from supermimic.envs.task_repr import get_task_representation
+import mjlabext.tasks.velocity.config.g1  # noqa: F401
+import supermimic.config.g1  # noqa: F401
+from supermimic.amp.cfg import get_task_amp
+from supermimic.amp.runner import AmpRunner
+from supermimic.base.rl.runner.supermimic_runner import SuperMimicRunner, SuperMimicRunnerCfg
+from supermimic.base.rl.runner.task_config import resolve_runner_cfg
+from supermimic.base.envs.task_repr import get_task_representation
 
 
 @dataclass
@@ -39,7 +44,7 @@ class TrainConfig:
     env_cfg = load_env_cfg(task_id, play=False)
     return TrainConfig(
       env=env_cfg,
-      runner=SuperMimicRunnerCfg(),
+      runner=resolve_runner_cfg(task_id),
     )
 
 
@@ -62,14 +67,22 @@ def main() -> None:
   device = setup_device(args.device)
   print(f"[INFO] Loading environment: {chosen_task}")
 
+  # Reference-clip tasks own a "motion" command; commanded tasks (e.g. velocity)
+  # have none, so the clip-specific knobs below only apply when it is present.
+  motion_cmd = args.env.commands.get("motion")
+
   if args.motion_file:
+    if motion_cmd is None:
+      raise ValueError(
+        f"Task '{chosen_task}' has no motion command; --motion-file is invalid."
+      )
     # Local motions handed straight to MotionLoader (globs/concatenates).
     if "," in args.motion_file:
-      args.env.commands["motion"].motion_file = [
+      motion_cmd.motion_file = [
         os.path.expanduser(p.strip()) for p in args.motion_file.split(",")
       ]
     else:
-      args.env.commands["motion"].motion_file = os.path.expanduser(args.motion_file)
+      motion_cmd.motion_file = os.path.expanduser(args.motion_file)
     print(f"[INFO] Using local motion file: {args.motion_file}")
 
   # Representation is declared by the task at registration, not guessed from id.
@@ -81,14 +94,16 @@ def main() -> None:
     )
     args.runner.representation = declared_repr
 
-  args.env.commands["motion"].sampling_mode = (
-    "external" if args.runner.sampling_mode == "return" else args.runner.sampling_mode
-  )
+  if motion_cmd is not None:
+    motion_cmd.sampling_mode = (
+      "external" if args.runner.sampling_mode == "return" else args.runner.sampling_mode
+    )
 
   env = create_env(args.env, args.num_envs, device)
 
-  # Init Runner
-  runner = SuperMimicRunner(
+  # Init Runner; the task's AMP declaration decides whether the style term runs.
+  runner_cls = AmpRunner if get_task_amp(chosen_task) is not None else SuperMimicRunner
+  runner = runner_cls(
     env=env,
     cfg=args.runner,
     task_id=chosen_task,

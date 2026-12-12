@@ -14,7 +14,7 @@ from mjlab.envs import ManagerBasedRlEnvCfg
 from mjlab.envs.mdp.actions import JointPositionActionCfg
 from mjlab.managers.scene_entity_config import SceneEntityCfg
 from mjlab.managers.termination_manager import TerminationTermCfg
-from mjlab.tasks.tracking import mdp as tracking_mdp
+
 from mjlabext.tasks.tracking.mdp import terminations
 from mjlabext.tasks.tracking.mdp.commands import MotionCommandCfg
 
@@ -92,11 +92,11 @@ def make_terminations(cfg: ManagerBasedRlEnvCfg) -> ManagerBasedRlEnvCfg:
   cfg.terminations = {
     "time_out": TerminationTermCfg(func=mdp.time_out, time_out=True),
     "anchor_pos": TerminationTermCfg(
-      func=tracking_mdp.bad_anchor_pos_z_only,
+      func=terminations.bad_anchor_pos_z_only,
       params={"command_name": "motion", "threshold": 0.25},
     ),
     "anchor_ori": TerminationTermCfg(
-      func=tracking_mdp.bad_anchor_ori,
+      func=terminations.bad_anchor_ori,
       params={
         "asset_cfg": SceneEntityCfg("robot"),
         "command_name": "motion",

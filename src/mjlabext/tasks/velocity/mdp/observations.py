@@ -3,7 +3,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import torch
-
 from mjlab.entity import Entity
 from mjlab.managers.scene_entity_config import SceneEntityCfg
 from mjlab.sensor import ContactSensor
@@ -12,6 +11,11 @@ if TYPE_CHECKING:
   from mjlab.envs import ManagerBasedRlEnv
 
 _DEFAULT_ASSET_CFG = SceneEntityCfg("robot")
+
+
+def twist_command(env: ManagerBasedRlEnv, command_name: str = "twist") -> torch.Tensor:
+  """Body-frame ``[vx, vy, wz]`` command — the world model's velocity goal."""
+  return env.command_manager.get_term(command_name).command
 
 
 def foot_height(

@@ -23,7 +23,6 @@ from mjlab.managers.termination_manager import TerminationTermCfg
 from mjlab.scene import SceneCfg
 from mjlab.sensor import GridPatternCfg, ObjRef, RayCastSensorCfg
 from mjlab.sim import MujocoCfg, SimulationCfg
-from mjlab.tasks.velocity import mdp
 from mjlab.tasks.velocity.mdp import UniformVelocityCommandCfg
 from mjlab.terrains import TerrainEntityCfg
 from mjlab.terrains.config import ROUGH_TERRAINS_CFG
@@ -31,6 +30,12 @@ from mjlab.utils.noise import UniformNoiseCfg as Unoise
 from mjlab.viewer import ViewerConfig
 
 import mjlabext.tasks.velocity.mdp as mdp
+from mjlabext.mdp import rewards as shared_mdp
+from mjlabext.mdp import terminations as shared_terminations
+from mjlabext.tasks.tracking.config.base.observations import (
+  gencoord_full_state_group,
+)
+from mjlabext.tasks.velocity.mdp import twist_command
 
 
 def make_velocity_env_cfg() -> ManagerBasedRlEnvCfg:
@@ -300,8 +305,8 @@ def make_velocity_env_cfg() -> ManagerBasedRlEnvCfg:
     ),
     "is_terminated": RewardTermCfg(func=mdp.is_terminated, weight=-200.0),
     "joint_acc_l2": RewardTermCfg(func=mdp.joint_acc_l2, weight=-2.5e-7),
-    "joint_pos_limits": RewardTermCfg(func=mdp.joint_pos_limits, weight=-10.0),
-    "action_rate_l2": RewardTermCfg(func=mdp.action_rate_l2, weight=-0.05),
+    "joint_pos_limits": RewardTermCfg(func=shared_mdp.joint_pos_limits, weight=-10.0),
+    "action_rate_l2": RewardTermCfg(func=shared_mdp.action_rate_l2, weight=-0.05),
     "foot_gait": RewardTermCfg(
       func=mdp.feet_gait,
       weight=0.5,
@@ -361,7 +366,7 @@ def make_velocity_env_cfg() -> ManagerBasedRlEnvCfg:
   terminations = {
     "time_out": TerminationTermCfg(func=mdp.time_out, time_out=True),
     "fell_over": TerminationTermCfg(
-      func=mdp.bad_orientation,
+      func=shared_terminations.bad_orientation,
       params={"limit_angle": math.radians(70.0)},
     ),
   }
@@ -386,6 +391,20 @@ def make_velocity_env_cfg() -> ManagerBasedRlEnvCfg:
       },
     ),
   }
+
+  ##
+  # World-model state
+  ##
+
+  # SuperMimic reconstructs the simulator state from this group; it carries the
+  # same generalized-coordinate layout the tracking tasks publish.
+  observations["full_state"] = gencoord_full_state_group()
+  # The world model's goal for a commanded task is the twist command itself.
+  observations["goal"] = ObservationGroupCfg(
+    terms={"command": ObservationTermCfg(func=twist_command)},
+    concatenate_terms=True,
+    enable_corruption=False,
+  )
 
   ##
   # Assemble and return

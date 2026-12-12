@@ -1,7 +1,99 @@
-from mjlab.envs.mdp import *  # noqa: F401, F403
+"""Explicit velocity MDP exports without wildcard shadowing."""
 
-from .curriculums import *  # noqa: F403
-from .observations import *  # noqa: F403
-from .rewards import *  # noqa: F403
-from .terminations import *  # noqa: F403
-from .velocity_command import *  # noqa: F403
+from mjlab.envs.mdp import (
+  builtin_sensor,
+  generated_commands,
+  is_terminated,
+  joint_acc_l2,
+  joint_pos_rel,
+  joint_vel_rel,
+  last_action,
+  mean_action_acc,
+  projected_gravity,
+  push_by_setting_velocity,
+  reset_joints_by_offset,
+  reset_root_state_uniform,
+  time_out,
+)
+
+from .curriculums import (
+  RewardWeightStage,
+  VelocityStage,
+  commands_vel,
+  reward_weight,
+  terrain_levels_vel,
+)
+from .observations import (
+  foot_air_time,
+  foot_contact,
+  foot_contact_forces,
+  foot_height,
+  phase,
+  twist_command,
+)
+from .rewards import (
+  angular_momentum_penalty,
+  body_angular_velocity_penalty,
+  body_orientation_l2,
+  feet_air_time,
+  feet_clearance,
+  feet_gait,
+  feet_slip,
+  feet_swing_height,
+  self_collision_cost,
+  soft_landing,
+  stand_still,
+  track_angular_velocity,
+  track_angular_velocity_from_state,
+  track_linear_velocity,
+  track_linear_velocity_from_state,
+  variable_posture,
+)
+from .terminations import illegal_contact
+from .velocity_command import UniformVelocityCommand, UniformVelocityCommandCfg
+
+__all__ = [
+  "RewardWeightStage",
+  "UniformVelocityCommand",
+  "UniformVelocityCommandCfg",
+  "VelocityStage",
+  "angular_momentum_penalty",
+  "body_angular_velocity_penalty",
+  "body_orientation_l2",
+  "builtin_sensor",
+  "commands_vel",
+  "feet_air_time",
+  "feet_clearance",
+  "feet_gait",
+  "feet_slip",
+  "feet_swing_height",
+  "foot_air_time",
+  "foot_contact",
+  "foot_contact_forces",
+  "foot_height",
+  "generated_commands",
+  "illegal_contact",
+  "is_terminated",
+  "joint_acc_l2",
+  "joint_pos_rel",
+  "joint_vel_rel",
+  "last_action",
+  "mean_action_acc",
+  "phase",
+  "projected_gravity",
+  "push_by_setting_velocity",
+  "reset_joints_by_offset",
+  "reset_root_state_uniform",
+  "reward_weight",
+  "self_collision_cost",
+  "soft_landing",
+  "stand_still",
+  "terrain_levels_vel",
+  "time_out",
+  "track_angular_velocity",
+  "track_angular_velocity_from_state",
+  "track_linear_velocity",
+  "track_linear_velocity_from_state",
+  "twist_command",
+  "variable_posture",
+]

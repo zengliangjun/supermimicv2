@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-import mjlab.envs.mdp as mdp
 from mjlab.envs import ManagerBasedRlEnvCfg
 from mjlab.managers.reward_manager import RewardTermCfg
 from mjlab.managers.scene_entity_config import SceneEntityCfg
-from mjlab.tasks.tracking import mdp as tracking_mdp
+
+from mjlabext.mdp import rewards as shared_mdp
+from mjlabext.tasks.tracking.mdp import rewards as tracking_mdp
 
 
 def make_rewards(cfg: ManagerBasedRlEnvCfg) -> ManagerBasedRlEnvCfg:
@@ -47,9 +48,9 @@ def make_rewards(cfg: ManagerBasedRlEnvCfg) -> ManagerBasedRlEnvCfg:
       weight=1.0,
       params={"command_name": "motion", "std": 3.14},
     ),
-    "action_rate_l2": RewardTermCfg(func=mdp.action_rate_l2, weight=-1e-1),
+    "action_rate_l2": RewardTermCfg(func=shared_mdp.action_rate_l2, weight=-1e-1),
     "joint_limit": RewardTermCfg(
-      func=mdp.joint_pos_limits,
+      func=shared_mdp.joint_pos_limits,
       weight=-2.0,
       params={"asset_cfg": SceneEntityCfg("robot", joint_names=(".*",))},
     ),

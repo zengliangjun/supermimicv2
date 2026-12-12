@@ -23,8 +23,8 @@ from mjlab.utils.lab_api.math import (
 )
 from mjlab.viewer.debug_visualizer import DebugVisualizer
 
+from mjlabext.utils.compile import compile_or_eager
 from mjlabext.utils.forward_kinematics import ForwardKinematics
-from supermimic.utils.compile import compile_or_eager
 
 if TYPE_CHECKING:
   from collections.abc import Callable

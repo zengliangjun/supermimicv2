@@ -3,7 +3,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import torch
-
 from mjlab.entity import Entity
 from mjlab.managers.reward_manager import RewardTermCfg
 from mjlab.managers.scene_entity_config import SceneEntityCfg
@@ -13,11 +12,27 @@ from mjlab.utils.lab_api.string import (
   resolve_matching_names_values,
 )
 
+from mjlabext.mdp.rewards import (
+  body_ang_vel_from_state,
+  body_orientation_l2_from_state,
+  exp_squared_error,
+  squared_l2,
+)
+
 if TYPE_CHECKING:
   from mjlab.envs import ManagerBasedRlEnv
 
 
 _DEFAULT_ASSET_CFG = SceneEntityCfg("robot")
+
+
+def track_linear_velocity_from_state(
+  command: torch.Tensor, actual: torch.Tensor, *, std: float
+) -> torch.Tensor:
+  """Track xy velocity commands and suppress vertical velocity."""
+  xy_error = squared_l2(command[:, :2], actual[:, :2])
+  z_error = torch.square(actual[:, 2])
+  return exp_squared_error(xy_error + 2 * z_error, std)
 
 
 def track_linear_velocity(
@@ -26,18 +41,22 @@ def track_linear_velocity(
   command_name: str,
   asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
 ) -> torch.Tensor:
-  """Reward for tracking the commanded base linear velocity.
-
-  The commanded z velocity is assumed to be zero.
-  """
+  """mjlab adapter for the shared linear-velocity term."""
   asset: Entity = env.scene[asset_cfg.name]
   command = env.command_manager.get_command(command_name)
   assert command is not None, f"Command '{command_name}' not found."
-  actual = asset.data.root_link_lin_vel_b
-  xy_error = torch.sum(torch.square(command[:, :2] - actual[:, :2]), dim=1)
-  z_error = torch.square(actual[:, 2])
-  lin_vel_error = xy_error + (2 * z_error)
-  return torch.exp(-lin_vel_error / std**2)
+  return track_linear_velocity_from_state(
+    command, asset.data.root_link_lin_vel_b, std=std
+  )
+
+
+def track_angular_velocity_from_state(
+  command: torch.Tensor, actual: torch.Tensor, *, std: float
+) -> torch.Tensor:
+  """Track yaw velocity commands and lightly suppress roll/pitch velocity."""
+  z_error = torch.square(command[:, 2] - actual[:, 2])
+  xy_error = torch.sum(torch.square(actual[:, :2]), dim=1)
+  return exp_squared_error(z_error + 0.05 * xy_error, std)
 
 
 def track_angular_velocity(
@@ -46,42 +65,29 @@ def track_angular_velocity(
   command_name: str,
   asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
 ) -> torch.Tensor:
-  """Reward heading error for heading-controlled envs, angular velocity for others.
-
-  The commanded xy angular velocities are assumed to be zero.
-  """
+  """mjlab adapter for the shared angular-velocity term."""
   asset: Entity = env.scene[asset_cfg.name]
   command = env.command_manager.get_command(command_name)
   assert command is not None, f"Command '{command_name}' not found."
-  actual = asset.data.root_link_ang_vel_b
-  z_error = torch.square(command[:, 2] - actual[:, 2])
-  xy_error = torch.sum(torch.square(actual[:, :2]), dim=1)
-  ang_vel_error = z_error + (0.05 * xy_error)
-  return torch.exp(-ang_vel_error / std**2)
+  return track_angular_velocity_from_state(
+    command, asset.data.root_link_ang_vel_b, std=std
+  )
 
 
 def body_orientation_l2(
   env: ManagerBasedRlEnv,
   asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
 ) -> torch.Tensor:
-  """Reward flat base orientation (robot being upright).
-
-  If asset_cfg has body_ids specified, computes the projected gravity
-  for that specific body. Otherwise, uses the root link projected gravity.
-  """
+  """mjlab adapter for the shared upright-orientation term."""
   asset: Entity = env.scene[asset_cfg.name]
-
-  # If body_ids are specified, compute projected gravity for that body.
   if asset_cfg.body_ids:
-    body_quat_w = asset.data.body_link_quat_w[:, asset_cfg.body_ids, :]  # [B, N, 4]
-    body_quat_w = body_quat_w.squeeze(1)  # [B, 4]
-    gravity_w = asset.data.gravity_vec_w  # [3]
-    projected_gravity_b = quat_apply_inverse(body_quat_w, gravity_w)  # [B, 3]
-    xy_squared = torch.sum(torch.square(projected_gravity_b[:, :2]), dim=1)
+    body_quat_w = asset.data.body_link_quat_w[:, asset_cfg.body_ids, :]
+    projected_gravity_b = quat_apply_inverse(
+      body_quat_w.squeeze(1), asset.data.gravity_vec_w
+    )
   else:
-    # Use root link projected gravity.
-    xy_squared = torch.sum(torch.square(asset.data.projected_gravity_b[:, :2]), dim=1)
-  return xy_squared
+    projected_gravity_b = asset.data.projected_gravity_b
+  return body_orientation_l2_from_state(projected_gravity_b)
 
 
 def self_collision_cost(
@@ -113,9 +119,7 @@ def body_angular_velocity_penalty(
   """Penalize excessive body angular velocities."""
   asset: Entity = env.scene[asset_cfg.name]
   ang_vel = asset.data.body_link_ang_vel_w[:, asset_cfg.body_ids, :]
-  ang_vel = ang_vel.squeeze(1)
-  ang_vel_xy = ang_vel[:, :2]  # Don't penalize z-angular velocity.
-  return torch.sum(torch.square(ang_vel_xy), dim=1)
+  return body_ang_vel_from_state(ang_vel.squeeze(1))
 
 
 def angular_momentum_penalty(

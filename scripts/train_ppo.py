@@ -19,8 +19,9 @@ from mjlab.envs import ManagerBasedRlEnvCfg
 from mjlab.tasks.registry import list_tasks, load_env_cfg
 
 import mjlabext.tasks.tracking.config.g1  # noqa: F401
-from supermimic.rl.runner.ppo_runner import PpoRunner, PpoRunnerCfg
-from supermimic.envs.task_repr import get_task_representation
+import supermimic.config.g1.tracking  # noqa: F401
+from supermimic.tasks.tracking.ppo import PpoRunner, PpoRunnerCfg
+from supermimic.base.envs.task_repr import get_task_representation
 
 
 @dataclass

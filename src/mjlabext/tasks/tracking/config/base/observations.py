@@ -11,9 +11,9 @@ from mjlab.managers import ObservationGroupCfg, ObservationTermCfg
 from mjlab.managers.scene_entity_config import SceneEntityCfg
 from mjlab.tasks.tracking import mdp as tracking_mdp
 from mjlab.utils.noise import UniformNoiseCfg as Unoise
-from mjlabext.tasks.tracking.mdp.commands import MotionCommand
 
-from supermimic.semantics.state import (
+from mjlabext.tasks.tracking.mdp.commands import MotionCommand
+from mjlabext.tasks.tracking.mdp.goals import (
   assemble_anchor_window,
   motion_anchor_window,
   motion_goal_window,
@@ -223,6 +223,15 @@ def _gencoord_full_state_group() -> ObservationGroupCfg:
     concatenate_terms=True,
     enable_corruption=False,
   )
+
+
+def gencoord_full_state_group() -> ObservationGroupCfg:
+  """Generalized-coordinate full state, for tasks outside the tracking family.
+
+  Other task families (e.g. velocity) share the world model's state layout, so
+  they publish the same group instead of re-declaring the terms.
+  """
+  return _gencoord_full_state_group()
 
 
 def _maxcoord_full_state_group() -> ObservationGroupCfg:

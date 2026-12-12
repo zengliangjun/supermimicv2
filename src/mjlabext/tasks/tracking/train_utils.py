@@ -5,7 +5,8 @@ from __future__ import annotations
 import torch
 from mjlab.envs import ManagerBasedRlEnv, ManagerBasedRlEnvCfg
 from mjlab.rl import RslRlVecEnvWrapper
-from supermimic.utils.torch_compat import configure_torch_backends_compat
+
+from mjlabext.utils.torch_compat import configure_torch_backends_compat
 
 
 def setup_device(device: str | None = None) -> str:

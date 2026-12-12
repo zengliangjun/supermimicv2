@@ -1,9 +1,11 @@
 """Play a SuperMimic multi-encoder actor against the sim."""
 
 from __future__ import annotations
+
 import os
-import sys
 import os.path as osp
+import sys
+
 ROOT_DIR = osp.dirname(osp.dirname(osp.abspath(__file__)))
 SOURCE_DIR = osp.join(ROOT_DIR, "src")
 sys.path.insert(0, SOURCE_DIR)
@@ -20,18 +22,22 @@ import tyro
 from mjlab.envs import ManagerBasedRlEnv
 from mjlab.rl import RslRlVecEnvWrapper
 from mjlab.tasks.registry import list_tasks, load_env_cfg
-from mjlabext.tasks.tracking.mdp import commands
-from supermimic.utils.torch_compat import configure_torch_backends_compat
 
 import mjlabext.tasks.tracking.config.g1  # noqa: F401
-from supermimic.rl.runner.run_config import check_representation_matches, load_runner_cfg
-from supermimic.rl.runner.supermimic_runner import build_actor, build_world_model
-from mjlabext.viewer.viewers import (
+import supermimic.config.g1.tracking  # noqa: F401
+from mjlabext.tasks.tracking.mdp import commands
+from mjlabext.utils.torch_compat import configure_torch_backends_compat
+from supermimic.base.rl.runner.run_config import (
+  check_representation_matches,
+  load_runner_cfg,
+)
+from supermimic.base.rl.runner.supermimic_runner import build_actor, build_world_model
+from supermimic.base.utils.checkpoints import load_run_config, resolve_checkpoint_dir
+from supermimic.viewer import (
   SuperMimicNativeViewer,
   SuperMimicViserViewer,
   create_wm_vis_model,
 )
-from supermimic.utils.checkpoints import load_run_config, resolve_checkpoint_dir
 
 
 @dataclass

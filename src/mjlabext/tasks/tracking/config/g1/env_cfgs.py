@@ -26,7 +26,7 @@ from mjlabext.tasks.tracking.config.base.observations import (
   make_observations,
 )
 from mjlabext.tasks.tracking.config.base.rewards import make_rewards
-from mjlabext.tasks.tracking.config.g1.constants import (
+from mjlabext.assets.robots.g1.constants import (
   ACTION_SCALE,
   ANCHOR_BODY,
   BODY_NAMES,

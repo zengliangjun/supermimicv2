@@ -28,6 +28,8 @@ BODY_NAMES = (
   "right_wrist_yaw_link",
 )
 
+AMP_BODY_NAMES = BODY_NAMES
+
 # Foot collision geoms whose friction is randomized.
 FOOT_GEOM_NAMES = r"^(left|right)_foot[1-7]_collision$"
 

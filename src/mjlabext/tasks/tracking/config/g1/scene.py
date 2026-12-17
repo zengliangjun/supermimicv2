@@ -6,7 +6,7 @@ from mjlab.envs import ManagerBasedRlEnvCfg
 from mjlab.sensor import ContactMatch, ContactSensorCfg
 from mjlab.viewer import ViewerConfig
 
-from .constants import ROOT_BODY, VIEWER_BODY, get_robot_cfg
+from mjlabext.assets.robots.g1.constants import ROOT_BODY, VIEWER_BODY, get_robot_cfg
 
 
 def make_scene(cfg: ManagerBasedRlEnvCfg) -> ManagerBasedRlEnvCfg:

@@ -17,11 +17,10 @@ import mjlab
 from mjlab.envs import ManagerBasedRlEnvCfg
 from mjlab.tasks.registry import list_tasks, load_env_cfg
 
+import mjlabext.tasks  # noqa: F401
+import supermimic.config  # noqa: F401
 
 from mjlabext.tasks.tracking.train_utils import create_env, setup_device
-import mjlabext.tasks.tracking.config.g1  # noqa: F401
-import mjlabext.tasks.velocity.config.g1  # noqa: F401
-import supermimic.config.g1  # noqa: F401
 from supermimic.amp.cfg import get_task_amp
 from supermimic.amp.runner import AmpRunner
 from supermimic.base.rl.runner.supermimic_runner import SuperMimicRunner, SuperMimicRunnerCfg

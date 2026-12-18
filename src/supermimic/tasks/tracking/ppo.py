@@ -8,10 +8,9 @@ from rsl_rl.algorithms import PPO
 from rsl_rl.storage import RolloutStorage
 from tensordict import TensorDict
 
-from supermimic.base.rl.runner.supermimic_runner import BaseRunner, BaseRunnerCfg
+from supermimic.base.rl.runner.base_runner import BaseRunner, BaseRunnerCfg
 from supermimic.base.utils.checkpoints import log_model_artifact
 from supermimic.tasks.tracking.envs.motion_tracking_env import MotionTrackingEnv
-from supermimic.tasks.tracking.goal_spec import extract_actor_goal
 
 
 @dataclass
@@ -119,6 +118,7 @@ class PpoRunner(BaseRunner[PpoRunnerCfg]):
       task_source=self.task_source,
       history_length=self.cfg.history_length,
       termination_softness=self.cfg.termination_softness,
+      reward_terms=self.cfg.wm_reward_terms,
       device=self.device,
     )
 
@@ -144,12 +144,14 @@ class PpoRunner(BaseRunner[PpoRunnerCfg]):
     with torch.inference_mode():
       for _ in range(self.cfg.num_collect_steps):
         curr_states = obs["full_state"].to(self.device)
-        curr_goals = obs["goal"].to(self.device)
         sim_actor_obs = obs["actor"].to(self.device)
 
-        actor_goal = extract_actor_goal(curr_goals)
+        # Pre-step task state; env.step() advances the command term in place.
+        self.task_source.sync(self.env.unwrapped)
+
         rep_state = self._representation.represent(curr_states)
         aux_state = self._representation.extract_aux_state(curr_states)
+        actor_goal = self.task_source.actor_goal_at(aux_state)
         sim_ctx = self._sim_context.read(self.env.unwrapped)
         sensor = self._representation.compute_actor_sensor(
           rep_state,

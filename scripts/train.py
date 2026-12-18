@@ -113,9 +113,14 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-  # sys.argv += [
-  #   "SuperMimic-GenCoord-G1",
-  #   "--env.commands.motion.motion-file",
-  #   "assets/g1/LAFAN1_Retargeting_Dataset/dance2_subject1.npz"
-  # ]
-  main()
+    # sys.argv += [
+    #   "SuperMimic-GenCoord-G1",
+    #   "--env.commands.motion.motion-file",
+    #   "assets/g1/LAFAN1_Retargeting_Dataset/dance2_subject1.npz"
+    # ]
+
+    # sys.argv += [
+    #   "Unitree-G1-Flat",
+    #   "--num_envs=512",
+    # ]
+    main()

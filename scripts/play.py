@@ -27,11 +27,12 @@ import mjlabext.tasks.tracking.config.g1  # noqa: F401
 import supermimic.config.g1.tracking  # noqa: F401
 from mjlabext.tasks.tracking.mdp import commands
 from mjlabext.utils.torch_compat import configure_torch_backends_compat
+from supermimic.base.rl.runner.base_runner import build_world_model
 from supermimic.base.rl.runner.run_config import (
   check_representation_matches,
   load_runner_cfg,
 )
-from supermimic.base.rl.runner.supermimic_runner import build_actor, build_world_model
+from supermimic.base.rl.runner.supermimic_runner import build_actor
 from supermimic.base.utils.checkpoints import load_run_config, resolve_checkpoint_dir
 from supermimic.viewer import (
   SuperMimicNativeViewer,

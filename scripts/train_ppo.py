@@ -19,6 +19,7 @@ from mjlab.envs import ManagerBasedRlEnvCfg
 from mjlab.tasks.registry import list_tasks, load_env_cfg
 
 import mjlabext.tasks.tracking.config.g1  # noqa: F401
+import mjlabext.tasks.velocity.config.g1  # noqa: F401
 import supermimic.config.g1.tracking  # noqa: F401
 from supermimic.tasks.tracking.ppo import PpoRunner, PpoRunnerCfg
 from supermimic.base.envs.task_repr import get_task_representation
@@ -61,13 +62,19 @@ def main() -> None:
   device = setup_device(args.device)
   print(f"[INFO] Loading environment: {chosen_task}")
 
+  motion_cmd = args.env.commands.get("motion")
+
   if args.motion_file:
+    if motion_cmd is None:
+      raise ValueError(
+        f"Task '{chosen_task}' has no motion command; --motion-file is invalid."
+      )
     if "," in args.motion_file:
-      args.env.commands["motion"].motion_file = [
+      motion_cmd.motion_file = [
         os.path.expanduser(p.strip()) for p in args.motion_file.split(",")
       ]
     else:
-      args.env.commands["motion"].motion_file = os.path.expanduser(args.motion_file)
+      motion_cmd.motion_file = os.path.expanduser(args.motion_file)
     print(f"[INFO] Using local motion file: {args.motion_file}")
 
   # Representation is declared by the task at registration, not guessed from id.

@@ -392,19 +392,6 @@ def make_velocity_env_cfg() -> ManagerBasedRlEnvCfg:
     ),
   }
 
-  ##
-  # World-model state
-  ##
-
-  # SuperMimic reconstructs the simulator state from this group; it carries the
-  # same generalized-coordinate layout the tracking tasks publish.
-  observations["full_state"] = gencoord_full_state_group()
-  # The world model's goal for a commanded task is the twist command itself.
-  observations["goal"] = ObservationGroupCfg(
-    terms={"command": ObservationTermCfg(func=twist_command)},
-    concatenate_terms=True,
-    enable_corruption=False,
-  )
 
   ##
   # Assemble and return
